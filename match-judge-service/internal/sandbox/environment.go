@@ -18,6 +18,7 @@ type SandboxEnvironmentConfig struct {
 	ImageName       string
 	WorkingDir      string
 	EntryFileName   string
+	SDKFiles        map[string][]byte
 	RunCommand      []string
 	Cmd             []string
 	MemoryLimitMB   int64
