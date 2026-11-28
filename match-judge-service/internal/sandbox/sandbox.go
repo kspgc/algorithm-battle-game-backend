@@ -2,13 +2,10 @@ package sandbox
 
 import (
 	"archive/tar"
-	"bufio"
 	"bytes"
 	"context"
 	"fmt"
 	"io"
-	"strings"
-	"sync"
 
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
@@ -16,10 +13,7 @@ import (
 	"github.com/docker/docker/pkg/stdcopy"
 )
 
-const (
-	maxStderrBytes     = 64 * 1024
-	maxStdoutLineBytes = 1024 * 1024
-)
+const maxStderrBytes = 64 * 1024
 
 type Sandbox struct {
 	ID            string
@@ -28,26 +22,6 @@ type Sandbox struct {
 	entryFileName string
 	sdkFiles      map[string][]byte
 	runCommand    []string
-}
-
-type BotProcess struct {
-	execID       string
-	stdin        io.WriteCloser
-	stdoutLines  <-chan lineReadResult
-	stderrBuffer *boundedBuffer
-	closeOnce    sync.Once
-	cleanup      func()
-}
-
-type boundedBuffer struct {
-	lock     sync.Mutex
-	storage  bytes.Buffer
-	maxBytes int
-}
-
-type lineReadResult struct {
-	content string
-	err     error
 }
 
 func (sandbox *Sandbox) StartProcess(ctx context.Context, playerCode string) (*BotProcess, error) {
@@ -75,62 +49,6 @@ func (sandbox *Sandbox) StartProcess(ctx context.Context, playerCode string) (*B
 			_ = stdoutStream.Close()
 		},
 	}, nil
-}
-
-func (process *BotProcess) SendLine(payload string) error {
-	if _, err := fmt.Fprintln(process.stdin, payload); err != nil {
-		return fmt.Errorf("write to process stdin: %w", err)
-	}
-	return nil
-}
-
-func (process *BotProcess) ReadLine(ctx context.Context) (string, error) {
-	select {
-	case <-ctx.Done():
-		return "", fmt.Errorf("read from process stdout: %w", ctx.Err())
-
-	case result, isOpen := <-process.stdoutLines:
-		if !isOpen {
-			return "", fmt.Errorf("read from process stdout: %w", io.EOF)
-		}
-		if result.err != nil {
-			return "", fmt.Errorf("read from process stdout: %w", result.err)
-		}
-		return result.content, nil
-	}
-}
-
-func (process *BotProcess) Stderr() string {
-	return process.stderrBuffer.String()
-}
-
-func (process *BotProcess) Close() {
-	process.closeOnce.Do(func() {
-		if process.cleanup != nil {
-			process.cleanup()
-		}
-	})
-}
-
-func (buffer *boundedBuffer) Write(data []byte) (int, error) {
-	buffer.lock.Lock()
-	defer buffer.lock.Unlock()
-
-	if buffer.isFull() {
-		return len(data), nil
-	}
-
-	acceptedData := buffer.truncateToAvailableSpace(data)
-	buffer.storage.Write(acceptedData)
-
-	return len(data), nil
-}
-
-func (buffer *boundedBuffer) String() string {
-	buffer.lock.Lock()
-	defer buffer.lock.Unlock()
-
-	return buffer.storage.String()
 }
 
 // === === === === === === === === === === === === === === === === ===
@@ -216,55 +134,4 @@ func buildTarArchive(files map[string][]byte) (io.Reader, error) {
 	}
 
 	return &buffer, nil
-}
-
-func (buffer *boundedBuffer) isFull() bool {
-	return buffer.storage.Len() >= buffer.maxBytes
-}
-
-func (buffer *boundedBuffer) truncateToAvailableSpace(data []byte) []byte {
-	availableBytes := buffer.maxBytes - buffer.storage.Len()
-	if len(data) <= availableBytes {
-		return data
-	}
-	return data[:availableBytes]
-}
-
-func newBoundedBuffer(maxBytes int) *boundedBuffer {
-	return &boundedBuffer{
-		maxBytes: maxBytes,
-	}
-}
-
-func startStdoutLineReader(stdoutStream io.Reader, stopSignal <-chan struct{}) <-chan lineReadResult {
-	lineChannel := make(chan lineReadResult)
-	go streamStdoutLines(stdoutStream, lineChannel, stopSignal)
-	return lineChannel
-}
-
-func streamStdoutLines(stdoutStream io.Reader, lineChannel chan<- lineReadResult, stopSignal <-chan struct{}) {
-	defer close(lineChannel)
-
-	scanner := bufio.NewScanner(stdoutStream)
-	scanner.Buffer(make([]byte, 0, 64*1024), maxStdoutLineBytes)
-
-	for scanner.Scan() {
-		trimmedLine := strings.TrimSpace(scanner.Text())
-		if !publishLineResult(lineChannel, stopSignal, lineReadResult{content: trimmedLine}) {
-			return
-		}
-	}
-
-	if scanErr := scanner.Err(); scanErr != nil {
-		publishLineResult(lineChannel, stopSignal, lineReadResult{err: scanErr})
-	}
-}
-
-func publishLineResult(lineChannel chan<- lineReadResult, stopSignal <-chan struct{}, result lineReadResult) bool {
-	select {
-	case lineChannel <- result:
-		return true
-	case <-stopSignal:
-		return false
-	}
 }
