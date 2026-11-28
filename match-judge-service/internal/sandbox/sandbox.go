@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 
 	"github.com/docker/docker/api/types"
@@ -15,7 +16,10 @@ import (
 	"github.com/docker/docker/pkg/stdcopy"
 )
 
-const maxStderrBytes = 64 * 1024
+const (
+	maxStderrBytes     = 64 * 1024
+	maxStdoutLineBytes = 1024 * 1024
+)
 
 type Sandbox struct {
 	ID            string
@@ -27,8 +31,9 @@ type Sandbox struct {
 }
 
 type BotProcess struct {
+	execID       string
 	stdin        io.WriteCloser
-	stdoutReader *bufio.Reader
+	stdoutLines  <-chan lineReadResult
 	stderrBuffer *boundedBuffer
 	closeOnce    sync.Once
 	cleanup      func()
@@ -40,25 +45,34 @@ type boundedBuffer struct {
 	maxBytes int
 }
 
+type lineReadResult struct {
+	content string
+	err     error
+}
+
 func (sandbox *Sandbox) StartProcess(ctx context.Context, playerCode string) (*BotProcess, error) {
 	if err := sandbox.injectFiles(ctx, playerCode); err != nil {
 		return nil, fmt.Errorf("inject files into sandbox %s: %w", sandbox.ID, err)
 	}
 
-	execConnection, err := sandbox.createAndAttachExec(ctx)
+	execID, execConnection, err := sandbox.createAndAttachExec(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	stdoutReader, stderrBuffer, closeStdout := sandbox.demultiplexOutputStreams(execConnection.Reader)
+	stdoutStream, stderrBuffer := sandbox.demultiplexOutputStreams(execConnection.Reader)
+	stopReading := make(chan struct{})
+	stdoutLines := startStdoutLineReader(stdoutStream, stopReading)
 
 	return &BotProcess{
+		execID:       execID,
 		stdin:        execConnection.Conn,
-		stdoutReader: stdoutReader,
+		stdoutLines:  stdoutLines,
 		stderrBuffer: stderrBuffer,
 		cleanup: func() {
+			close(stopReading)
 			_ = execConnection.Conn.Close()
-			_ = closeStdout()
+			_ = stdoutStream.Close()
 		},
 	}, nil
 }
@@ -69,13 +83,33 @@ func (process *BotProcess) SendLine(payload string) error {
 	}
 	return nil
 }
-func (sandbox *Sandbox) ReadLine() (string, error) {
+
+func (process *BotProcess) ReadLine(ctx context.Context) (string, error) {
+	select {
+	case <-ctx.Done():
+		return "", fmt.Errorf("read from process stdout: %w", ctx.Err())
+
+	case result, isOpen := <-process.stdoutLines:
+		if !isOpen {
+			return "", fmt.Errorf("read from process stdout: %w", io.EOF)
+		}
+		if result.err != nil {
+			return "", fmt.Errorf("read from process stdout: %w", result.err)
+		}
+		return result.content, nil
+	}
 }
 
 func (process *BotProcess) Stderr() string {
+	return process.stderrBuffer.String()
 }
 
 func (process *BotProcess) Close() {
+	process.closeOnce.Do(func() {
+		if process.cleanup != nil {
+			process.cleanup()
+		}
+	})
 }
 
 func (buffer *boundedBuffer) Write(data []byte) (int, error) {
@@ -101,7 +135,7 @@ func (buffer *boundedBuffer) String() string {
 
 // === === === === === === === === === === === === === === === === ===
 
-func (sandbox *Sandbox) createAndAttachExec(ctx context.Context) (types.HijackedResponse, error) {
+func (sandbox *Sandbox) createAndAttachExec(ctx context.Context) (string, types.HijackedResponse, error) {
 	execOptions := container.ExecOptions{
 		WorkingDir:   sandbox.workingDir,
 		Cmd:          sandbox.runCommand,
@@ -113,18 +147,18 @@ func (sandbox *Sandbox) createAndAttachExec(ctx context.Context) (types.Hijacked
 
 	createdExec, err := sandbox.client.ContainerExecCreate(ctx, sandbox.ID, execOptions)
 	if err != nil {
-		return types.HijackedResponse{}, fmt.Errorf("create exec: %w", err)
+		return "", types.HijackedResponse{}, fmt.Errorf("create exec: %w", err)
 	}
 
 	execConnection, err := sandbox.client.ContainerExecAttach(ctx, createdExec.ID, container.ExecAttachOptions{Tty: false})
 	if err != nil {
-		return types.HijackedResponse{}, fmt.Errorf("attach exec: %w", err)
+		return "", types.HijackedResponse{}, fmt.Errorf("attach exec: %w", err)
 	}
 
-	return execConnection, nil
+	return createdExec.ID, execConnection, nil
 }
 
-func (sandbox *Sandbox) demultiplexOutputStreams(multiplexedStream io.Reader) (*bufio.Reader, *boundedBuffer, func() error) {
+func (sandbox *Sandbox) demultiplexOutputStreams(multiplexedStream io.Reader) (io.ReadCloser, *boundedBuffer) {
 	stdoutReader, stdoutWriter := io.Pipe()
 	stderrBuffer := newBoundedBuffer(maxStderrBytes)
 
@@ -133,7 +167,7 @@ func (sandbox *Sandbox) demultiplexOutputStreams(multiplexedStream io.Reader) (*
 		_, _ = stdcopy.StdCopy(stdoutWriter, stderrBuffer, multiplexedStream)
 	}()
 
-	return bufio.NewReader(stdoutReader), stderrBuffer, stdoutReader.Close
+	return stdoutReader, stderrBuffer
 }
 
 func (sandbox *Sandbox) injectFiles(ctx context.Context, playerCode string) error {
@@ -199,5 +233,38 @@ func (buffer *boundedBuffer) truncateToAvailableSpace(data []byte) []byte {
 func newBoundedBuffer(maxBytes int) *boundedBuffer {
 	return &boundedBuffer{
 		maxBytes: maxBytes,
+	}
+}
+
+func startStdoutLineReader(stdoutStream io.Reader, stopSignal <-chan struct{}) <-chan lineReadResult {
+	lineChannel := make(chan lineReadResult)
+	go streamStdoutLines(stdoutStream, lineChannel, stopSignal)
+	return lineChannel
+}
+
+func streamStdoutLines(stdoutStream io.Reader, lineChannel chan<- lineReadResult, stopSignal <-chan struct{}) {
+	defer close(lineChannel)
+
+	scanner := bufio.NewScanner(stdoutStream)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxStdoutLineBytes)
+
+	for scanner.Scan() {
+		trimmedLine := strings.TrimSpace(scanner.Text())
+		if !publishLineResult(lineChannel, stopSignal, lineReadResult{content: trimmedLine}) {
+			return
+		}
+	}
+
+	if scanErr := scanner.Err(); scanErr != nil {
+		publishLineResult(lineChannel, stopSignal, lineReadResult{err: scanErr})
+	}
+}
+
+func publishLineResult(lineChannel chan<- lineReadResult, stopSignal <-chan struct{}, result lineReadResult) bool {
+	select {
+	case lineChannel <- result:
+		return true
+	case <-stopSignal:
+		return false
 	}
 }
