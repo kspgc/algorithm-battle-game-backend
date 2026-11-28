@@ -1,7 +1,6 @@
 package sandbox
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
@@ -12,13 +11,6 @@ const (
 	bytesPerMB        = 1024 * 1024
 	nanoCPUsPerCore   = 1_000_000_000
 	defaultWorkingDir = "/workspace"
-)
-
-var (
-	ErrEmptyImageName     = errors.New("image name cannot be empty")
-	ErrInvalidMemoryLimit = errors.New("memory limit must be greater than or equal to 0")
-	ErrInvalidCPUQuota    = errors.New("cpu quota must be greater than or equal to 0")
-	ErrInvalidPidsLimit   = errors.New("max process count must be greater than or equal to 0")
 )
 
 type SandboxEnvironmentConfig struct {
