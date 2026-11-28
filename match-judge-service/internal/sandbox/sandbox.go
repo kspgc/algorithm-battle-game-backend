@@ -32,3 +32,24 @@ type boundedBuffer struct {
 	buf   bytes.Buffer
 	limit int
 }
+
+func (sandbox *Sandbox) StartProcess() (*BotProcess, error) {
+}
+
+func (sandbox *Sandbox) SendLine() error {
+}
+
+func (sandbox *Sandbox) ReadLine() (string, error) {
+}
+
+func (process *BotProcess) Stderr() string {
+}
+
+func (process *BotProcess) Close() {
+}
+
+func (buffer *boundedBuffer) Write() {
+}
+
+func (buffer *boundedBuffer) String() string {
+}
