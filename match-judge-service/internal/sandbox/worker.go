@@ -41,7 +41,6 @@ func (pool *Pool) warmup(ctx context.Context, count int) error {
 	return group.Wait()
 }
 
-// FIX: 此背景 worker 缺少 recover()，errgroup goroutine 內若發生 panic 會使整個服務崩潰；應以 defer recover() 捕捉並轉為 error 回傳。
 func (pool *Pool) warmupSingle(ctx context.Context) (err error) {
 	defer func() {
 		if recoveredValue := recover(); recoveredValue != nil {
