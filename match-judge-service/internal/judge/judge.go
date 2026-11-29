@@ -32,6 +32,7 @@ func (judge *Judge) RunMatch(ctx context.Context, request MatchRequest) (MatchRe
 	if acquireError != nil {
 		return MatchReport{}, acquireError
 	}
+	defer judge.releaseSandboxPair(playerOneSandbox, playerTwoSandbox)
 }
 
 // ==============
@@ -51,4 +52,9 @@ func (judge *Judge) acquireSandboxPair(ctx context.Context) (SandboxRunner, Sand
 	}
 
 	return firstSandbox, secondSandbox, nil
+}
+
+func (judge *Judge) releaseSandboxPair(firstSandbox SandboxRunner, secondSandbox SandboxRunner) {
+	judge.sandboxPool.Release(firstSandbox)
+	judge.sandboxPool.Release(secondSandbox)
 }
