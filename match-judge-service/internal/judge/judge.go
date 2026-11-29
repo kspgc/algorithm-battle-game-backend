@@ -160,6 +160,7 @@ func (judge *Judge) acquireSandboxPair(ctx context.Context) (SandboxRunner, Sand
 
 	secondSandbox, err := judge.sandboxPool.Acquire(ctx)
 	if err != nil {
+		judge.sandboxPool.Release(firstSandbox)
 		return nil, nil, fmt.Errorf("acquire player two sandbox: %w", err)
 	}
 
