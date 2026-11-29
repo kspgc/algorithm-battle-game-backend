@@ -38,6 +38,7 @@ func NewPool(ctx context.Context, dockerClient *client.Client, environment Sandb
 	return pool, nil
 }
 
+// FIX: isClosed() 與 <-pool.idle 之間存在 TOCTOU 窗口，Close 可能已將該沙盒排入銷毀；應在同一鎖內完成狀態檢查與取用，或取出後再次驗證池狀態。
 func (pool *Pool) Acquire(ctx context.Context) (*Sandbox, error) {
 	if pool.isClosed() {
 		return nil, ErrPoolClosed

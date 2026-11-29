@@ -19,6 +19,7 @@ func (pool *Pool) register(sandbox *Sandbox) bool {
 	return true
 }
 
+// FIX: 持有 activeLock 時對 idle channel 阻塞送出，若 idle 已滿會永久死鎖並卡住所有狀態操作；應在鎖外送出或改用 select 搭配 ctx/timeout。
 func (pool *Pool) registerAndEnqueue(sandbox *Sandbox) bool {
 	pool.activeLock.Lock()
 	defer pool.activeLock.Unlock()

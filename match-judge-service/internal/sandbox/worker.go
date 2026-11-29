@@ -16,6 +16,7 @@ const (
 	initCleanupTimeout = 15 * time.Second
 )
 
+// FIX: 僅檢查 size < 0，與 ErrInvalidPoolSize 的「must be greater than 0」矛盾；應改為 size <= 0 以拒絕零容量池。
 func validatePoolConfig(dockerClient *client.Client, environment SandboxEnvironmentConfig, size int) error {
 	if dockerClient == nil {
 		return errors.New("docker client cannot be nil")
@@ -41,6 +42,7 @@ func (pool *Pool) warmup(ctx context.Context, count int) error {
 	return group.Wait()
 }
 
+// FIX: 此背景 worker 缺少 recover()，errgroup goroutine 內若發生 panic 會使整個服務崩潰；應以 defer recover() 捕捉並轉為 error 回傳。
 func (pool *Pool) warmupSingle(ctx context.Context) error {
 	sandbox, err := pool.createWarmContainer(ctx)
 	if err != nil {
@@ -68,6 +70,7 @@ func (pool *Pool) cleanupAfterFailedInit() {
 	_ = pool.Close(cleanupCtx)
 }
 
+// FIX: 此背景 goroutine 缺少 recover()，replaceSandbox 內若發生 panic 會使整個服務崩潰；應以 defer recover() 捕捉並記錄或回報。
 func (pool *Pool) replaceSandbox(oldSandbox *Sandbox) {
 	pool.cleanupContainer(oldSandbox.ID)
 
