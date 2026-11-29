@@ -42,24 +42,28 @@ func (pool *Pool) warmup(ctx context.Context, count int) error {
 }
 
 // FIX: 此背景 worker 缺少 recover()，errgroup goroutine 內若發生 panic 會使整個服務崩潰；應以 defer recover() 捕捉並轉為 error 回傳。
-func (pool *Pool) warmupSingle(ctx context.Context) error {
+func (pool *Pool) warmupSingle(ctx context.Context) (err error) {
+	defer func() {
+		if recoveredValue := recover(); recoveredValue != nil {
+			err = fmt.Errorf("warmup single sandbox panic: %v", recoveredValue)
+		}
+	}()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	sandbox, err := pool.createWarmContainer(ctx)
 	if err != nil {
 		return err
 	}
 
-	if !pool.register(sandbox) {
+	if !pool.registerAndEnqueue(sandbox) {
 		pool.cleanupContainer(sandbox.ID)
 		return nil
 	}
 
-	select {
-	case pool.idle <- sandbox:
-		return nil
-	case <-ctx.Done():
-		pool.cleanupContainer(sandbox.ID)
-		return ctx.Err()
-	}
+	return nil
 }
 
 func (pool *Pool) cleanupAfterFailedInit() {
