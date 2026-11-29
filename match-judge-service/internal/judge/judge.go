@@ -2,6 +2,7 @@ package judge
 
 import (
 	"context"
+	"fmt"
 	"time"
 )
 
@@ -27,4 +28,27 @@ func NewJudge(sandboxPool SandboxPool, gameEngine GameEngine) *Judge {
 }
 
 func (judge *Judge) RunMatch(ctx context.Context, request MatchRequest) (MatchReport, error) {
+	playerOneSandbox, playerTwoSandbox, acquireError := judge.acquireSandboxPair(ctx)
+	if acquireError != nil {
+		return MatchReport{}, acquireError
+	}
+}
+
+// ==============
+// === === === === === === === === === === === === === === === === === === === === === === === === === === === === === === === ===
+// LifeCycle
+// ==============
+
+func (judge *Judge) acquireSandboxPair(ctx context.Context) (SandboxRunner, SandboxRunner, error) {
+	firstSandbox, err := judge.sandboxPool.Acquire(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("acquire player one sandbox: %w", err)
+	}
+
+	secondSandbox, err := judge.sandboxPool.Acquire(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("acquire player two sandbox: %w", err)
+	}
+
+	return firstSandbox, secondSandbox, nil
 }
