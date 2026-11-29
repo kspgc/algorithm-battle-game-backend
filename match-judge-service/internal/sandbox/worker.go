@@ -72,8 +72,14 @@ func (pool *Pool) cleanupAfterFailedInit() {
 	_ = pool.Close(cleanupCtx)
 }
 
-// FIX: 此背景 goroutine 缺少 recover()，replaceSandbox 內若發生 panic 會使整個服務崩潰；應以 defer recover() 捕捉並記錄或回報。
 func (pool *Pool) replaceSandbox(oldSandbox *Sandbox) {
+	defer func() {
+		if recoveredValue := recover(); recoveredValue != nil {
+			// TODO: 可在此接入專案的 Logger 記錄 panic 詳情 (recoveredValue)
+			_ = recoveredValue
+		}
+	}()
+
 	pool.cleanupContainer(oldSandbox.ID)
 
 	var lastErr error
@@ -82,11 +88,8 @@ func (pool *Pool) replaceSandbox(oldSandbox *Sandbox) {
 			return
 		}
 
-		newSandbox, err := pool.tryCreateWarmContainer()
+		err := pool.tryReplaceOnce()
 		if err == nil {
-			if !pool.registerAndEnqueue(newSandbox) {
-				pool.cleanupContainer(newSandbox.ID)
-			}
 			return
 		}
 
@@ -96,4 +99,16 @@ func (pool *Pool) replaceSandbox(oldSandbox *Sandbox) {
 
 	// TODO: 可在此接入專案的 Logger 記錄補建失敗
 	_ = lastErr
+}
+
+func (pool *Pool) tryReplaceOnce() error {
+	newSandbox, err := pool.tryCreateWarmContainer()
+	if err != nil {
+		return err
+	}
+
+	if !pool.registerAndEnqueue(newSandbox) {
+		pool.cleanupContainer(newSandbox.ID)
+	}
+	return nil
 }
