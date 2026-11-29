@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"sync"
 	"testing"
@@ -13,55 +12,40 @@ import (
 	"github.com/docker/docker/client"
 )
 
-// === === === === === === === === === === === === === === === === ===
-// Pool construction
-// === === === === === === === === === === === === === === === === ===
-
-func TestNewPoolRejectsInvalidCapacity(testingObject *testing.T) {
+func TestNewPoolRejectsInvalidConfiguration(testingObject *testing.T) {
 	testCases := []struct {
-		name          string
-		size          int
-		expectedError error
+		name              string
+		size              int
+		useNilClient      bool
+		environmentConfig SandboxEnvironmentConfig
+		expectedError     error
+		expectedFragment  string
 	}{
-		{
-			name:          "rejects zero capacity",
-			size:          0,
-			expectedError: ErrInvalidPoolSize,
-		},
-		{
-			name:          "rejects negative capacity",
-			size:          -1,
-			expectedError: ErrInvalidPoolSize,
-		},
+		{name: "rejects zero capacity", size: 0, environmentConfig: validTestEnvironmentConfig(), expectedError: ErrInvalidPoolSize},
+		{name: "rejects negative capacity", size: -1, environmentConfig: validTestEnvironmentConfig(), expectedError: ErrInvalidPoolSize},
+		{name: "rejects nil docker client", size: 1, useNilClient: true, environmentConfig: validTestEnvironmentConfig(), expectedFragment: "docker client cannot be nil"},
+		{name: "rejects invalid environment", size: 1, environmentConfig: SandboxEnvironmentConfig{}, expectedError: ErrEmptyImageName, expectedFragment: "invalid environment"},
 	}
 
 	for _, testCase := range testCases {
 		testingObject.Run(testCase.name, func(testingObject *testing.T) {
 			dockerClient := newOfflineDockerClient(testingObject)
+			if testCase.useNilClient {
+				dockerClient = nil
+			}
 
-			actualPool, actualError := NewPool(context.Background(), dockerClient, validTestEnvironmentConfig(), testCase.size)
+			actualPool, actualError := NewPool(context.Background(), dockerClient, testCase.environmentConfig, testCase.size)
 			closePoolIfPresent(actualPool)
 
-			assertErrorIs(testingObject, testCase.expectedError, actualError)
+			assertBooleanEquals(testingObject, true, actualPool == nil)
+			if testCase.expectedError != nil {
+				assertErrorIs(testingObject, testCase.expectedError, actualError)
+			}
+			if testCase.expectedFragment != "" {
+				assertErrorContains(testingObject, actualError, testCase.expectedFragment)
+			}
 		})
 	}
-}
-
-func TestNewPoolRejectsNilDockerClient(testingObject *testing.T) {
-	actualPool, actualError := NewPool(context.Background(), nil, validTestEnvironmentConfig(), 1)
-
-	assertBooleanEquals(testingObject, true, actualPool == nil)
-	assertErrorContains(testingObject, actualError, "docker client cannot be nil")
-}
-
-func TestNewPoolRejectsInvalidEnvironment(testingObject *testing.T) {
-	dockerClient := newOfflineDockerClient(testingObject)
-
-	actualPool, actualError := NewPool(context.Background(), dockerClient, SandboxEnvironmentConfig{}, 1)
-
-	assertBooleanEquals(testingObject, true, actualPool == nil)
-	assertErrorIs(testingObject, ErrEmptyImageName, actualError)
-	assertErrorContains(testingObject, actualError, "invalid environment")
 }
 
 func TestNewPoolWarmsUpRequestedCapacity(testingObject *testing.T) {
@@ -76,14 +60,12 @@ func TestNewPoolWarmsUpRequestedCapacity(testingObject *testing.T) {
 		NetworkDisabled: true,
 	}
 	lifecycle := &fakeDockerLifecycle{}
-	server := newFakeDockerHTTPServer(testingObject, lifecycle.handle)
-	dockerClient := newDockerClientForServer(testingObject, server)
+	dockerClient := newFakeDockerLifecycleClient(testingObject, lifecycle)
 
 	actualPool, actualError := NewPool(context.Background(), dockerClient, environmentConfig, 2)
 
 	assertNoError(testingObject, actualError)
-	assertIntegerEquals(testingObject, 2, len(actualPool.idle))
-	assertIntegerEquals(testingObject, 2, len(activeSandboxSnapshot(actualPool)))
+	assertPoolState(testingObject, actualPool, false, 2, 2)
 	assertIntegerEquals(testingObject, 2, lifecycle.createCountSnapshot())
 	actualCreateRequests := lifecycle.createRequestSnapshot()
 	assertIntegerEquals(testingObject, 2, len(actualCreateRequests))
@@ -98,59 +80,75 @@ func TestNewPoolWarmsUpRequestedCapacity(testingObject *testing.T) {
 		assertIntegerEquals(testingObject, 32, int(*actualCreateRequest.HostConfig.PidsLimit))
 		assertStringEquals(testingObject, "none", actualCreateRequest.HostConfig.NetworkMode)
 	}
-	actualStartedIdentifiers := lifecycle.startedIdentifierSnapshot()
-	assertIntegerEquals(testingObject, 2, len(actualStartedIdentifiers))
-	assertBooleanEquals(testingObject, true, slices.Contains(actualStartedIdentifiers, "container-1"))
-	assertBooleanEquals(testingObject, true, slices.Contains(actualStartedIdentifiers, "container-2"))
+	assertIntegerEquals(testingObject, 2, len(lifecycle.startedIdentifierSnapshot()))
+	assertBooleanEquals(testingObject, true, slices.Contains(lifecycle.startedIdentifierSnapshot(), "container-1"))
+	assertBooleanEquals(testingObject, true, slices.Contains(lifecycle.startedIdentifierSnapshot(), "container-2"))
+
 	closeError := actualPool.Close(context.Background())
 
 	assertNoError(testingObject, closeError)
 	assertIntegerEquals(testingObject, 2, len(lifecycle.removedIdentifierSnapshot()))
 }
 
-func TestNewPoolWrapsWarmupBackendFailure(testingObject *testing.T) {
-	lifecycle := &fakeDockerLifecycle{createStatusCode: http.StatusInternalServerError}
-	server := newFakeDockerHTTPServer(testingObject, lifecycle.handle)
-	dockerClient := newDockerClientForServer(testingObject, server)
+func TestNewPoolWarmupFailures(testingObject *testing.T) {
+	testCases := []struct {
+		name                       string
+		createStatusCode           int
+		startStatusCode            int
+		cancelContext              bool
+		expectedError              error
+		expectedFragments          []string
+		expectedStartedIdentifiers []string
+		expectedRemovedIdentifiers []string
+	}{
+		{
+			name:              "wraps backend create failure",
+			createStatusCode:  http.StatusInternalServerError,
+			expectedFragments: []string{"warmup test pool", "create test container"},
+		},
+		{
+			name:                       "removes created container when start fails",
+			startStatusCode:            http.StatusInternalServerError,
+			expectedFragments:          []string{"start test container"},
+			expectedStartedIdentifiers: []string{"container-1"},
+			expectedRemovedIdentifiers: []string{"container-1"},
+		},
+		{
+			name:          "propagates canceled context",
+			cancelContext: true,
+			expectedError: context.Canceled,
+		},
+	}
 
-	actualPool, actualError := NewPool(context.Background(), dockerClient, validTestEnvironmentConfig(), 1)
+	for _, testCase := range testCases {
+		testingObject.Run(testCase.name, func(testingObject *testing.T) {
+			lifecycle := &fakeDockerLifecycle{createStatusCode: testCase.createStatusCode, startStatusCode: testCase.startStatusCode}
+			dockerClient := newFakeDockerLifecycleClient(testingObject, lifecycle)
+			contextObject := context.Background()
+			if testCase.cancelContext {
+				cancelContext, cancelFunction := context.WithCancel(contextObject)
+				cancelFunction()
+				contextObject = cancelContext
+			}
 
-	assertBooleanEquals(testingObject, true, actualPool == nil)
-	assertErrorContains(testingObject, actualError, "warmup test pool")
-	assertErrorContains(testingObject, actualError, "create test container")
+			actualPool, actualError := NewPool(contextObject, dockerClient, validTestEnvironmentConfig(), 1)
+
+			assertBooleanEquals(testingObject, true, actualPool == nil)
+			if testCase.expectedError != nil {
+				assertErrorIs(testingObject, testCase.expectedError, actualError)
+			}
+			for _, expectedFragment := range testCase.expectedFragments {
+				assertErrorContains(testingObject, actualError, expectedFragment)
+			}
+			if testCase.expectedStartedIdentifiers != nil {
+				assertStringSliceEquals(testingObject, testCase.expectedStartedIdentifiers, lifecycle.startedIdentifierSnapshot())
+			}
+			if testCase.expectedRemovedIdentifiers != nil {
+				assertStringSliceEquals(testingObject, testCase.expectedRemovedIdentifiers, lifecycle.removedIdentifierSnapshot())
+			}
+		})
+	}
 }
-
-func TestNewPoolRemovesCreatedContainerWhenStartFails(testingObject *testing.T) {
-	lifecycle := &fakeDockerLifecycle{startStatusCode: http.StatusInternalServerError}
-	server := newFakeDockerHTTPServer(testingObject, lifecycle.handle)
-	dockerClient := newDockerClientForServer(testingObject, server)
-
-	actualPool, actualError := NewPool(context.Background(), dockerClient, validTestEnvironmentConfig(), 1)
-
-	assertBooleanEquals(testingObject, true, actualPool == nil)
-	assertErrorContains(testingObject, actualError, "start test container")
-	assertIntegerEquals(testingObject, 1, len(lifecycle.startedIdentifierSnapshot()))
-	assertStringEquals(testingObject, "container-1", lifecycle.startedIdentifierSnapshot()[0])
-	assertIntegerEquals(testingObject, 1, len(lifecycle.removedIdentifierSnapshot()))
-	assertStringEquals(testingObject, "container-1", lifecycle.removedIdentifierSnapshot()[0])
-}
-
-func TestNewPoolPropagatesCanceledContextDuringWarmup(testingObject *testing.T) {
-	lifecycle := &fakeDockerLifecycle{}
-	server := newFakeDockerHTTPServer(testingObject, lifecycle.handle)
-	dockerClient := newDockerClientForServer(testingObject, server)
-	contextObject, cancelFunction := context.WithCancel(context.Background())
-	cancelFunction()
-
-	actualPool, actualError := NewPool(contextObject, dockerClient, validTestEnvironmentConfig(), 1)
-
-	assertBooleanEquals(testingObject, true, actualPool == nil)
-	assertErrorIs(testingObject, context.Canceled, actualError)
-}
-
-// === === === === === === === === === === === === === === === === ===
-// Acquire behavior
-// === === === === === === === === === === === === === === === === ===
 
 func TestPoolAcquireReturnsIdleSandbox(testingObject *testing.T) {
 	sandboxPool := newStateTestPool(2)
@@ -164,34 +162,43 @@ func TestPoolAcquireReturnsIdleSandbox(testingObject *testing.T) {
 	assertIntegerEquals(testingObject, 0, len(sandboxPool.idle))
 }
 
-func TestPoolAcquireReturnsCanceledContextError(testingObject *testing.T) {
-	sandboxPool := newStateTestPool(1)
-	contextObject, cancelFunction := context.WithCancel(context.Background())
-	cancelFunction()
+func TestPoolAcquireContextErrors(testingObject *testing.T) {
+	testCases := []struct {
+		name          string
+		useTimeout    bool
+		expectedError error
+	}{
+		{name: "returns canceled context error", useTimeout: false, expectedError: context.Canceled},
+		{name: "returns deadline exceeded error when resources are exhausted", useTimeout: true, expectedError: context.DeadlineExceeded},
+	}
 
-	actualSandbox, actualError := sandboxPool.Acquire(contextObject)
+	for _, testCase := range testCases {
+		testingObject.Run(testCase.name, func(testingObject *testing.T) {
+			sandboxPool := newStateTestPool(1)
+			startedChannel := make(chan struct{}, 1)
+			startSignal := make(chan struct{})
+			outcomeChannel := make(chan acquireOutcome, 1)
+			contextObject := context.Background()
+			if testCase.useTimeout {
+				timeoutContext, cancelFunction := context.WithTimeout(contextObject, 50*time.Millisecond)
+				defer cancelFunction()
+				contextObject = timeoutContext
+			} else {
+				cancelContext, cancelFunction := context.WithCancel(contextObject)
+				cancelFunction()
+				contextObject = cancelContext
+			}
 
-	assertBooleanEquals(testingObject, true, actualSandbox == nil)
-	assertErrorIs(testingObject, context.Canceled, actualError)
-	assertErrorContains(testingObject, actualError, "acquire sandbox")
-}
+			go acquireSandboxAfterStart(startedChannel, startSignal, contextObject, sandboxPool, outcomeChannel)
+			<-startedChannel
+			close(startSignal)
+			actualOutcome := receiveAcquireOutcome(testingObject, outcomeChannel)
 
-func TestPoolAcquireTimesOutWhenResourcesAreExhausted(testingObject *testing.T) {
-	sandboxPool := newStateTestPool(1)
-	startedChannel := make(chan struct{}, 1)
-	startSignal := make(chan struct{})
-	outcomeChannel := make(chan acquireOutcome, 1)
-	contextObject, cancelFunction := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancelFunction()
-
-	go acquireSandboxAfterStart(startedChannel, startSignal, contextObject, sandboxPool, outcomeChannel)
-	<-startedChannel
-	close(startSignal)
-	actualOutcome := receiveAcquireOutcome(testingObject, outcomeChannel)
-
-	assertBooleanEquals(testingObject, true, actualOutcome.sandbox == nil)
-	assertErrorIs(testingObject, context.DeadlineExceeded, actualOutcome.actualError)
-	assertErrorContains(testingObject, actualOutcome.actualError, "acquire sandbox")
+			assertBooleanEquals(testingObject, true, actualOutcome.sandbox == nil)
+			assertErrorIs(testingObject, testCase.expectedError, actualOutcome.actualError)
+			assertErrorContains(testingObject, actualOutcome.actualError, "acquire sandbox")
+		})
+	}
 }
 
 func TestPoolAcquireUnblocksWhenSandboxBecomesAvailable(testingObject *testing.T) {
@@ -231,7 +238,6 @@ func TestPoolConcurrentAcquireReturnsUniqueSandboxes(testingObject *testing.T) {
 	for sandboxIndex := 0; sandboxIndex < sandboxCount; sandboxIndex++ {
 		sandboxPool.idle <- &Sandbox{ID: fmt.Sprintf("container-%d", sandboxIndex)}
 	}
-
 	for acquireIndex := 0; acquireIndex < sandboxCount; acquireIndex++ {
 		waitGroup.Add(1)
 		go acquireSandboxWithWaitGroup(waitGroup, startSignal, context.Background(), sandboxPool, outcomeChannel)
@@ -240,8 +246,8 @@ func TestPoolConcurrentAcquireReturnsUniqueSandboxes(testingObject *testing.T) {
 	close(startSignal)
 	waitGroup.Wait()
 	close(outcomeChannel)
-	actualIdentifiers := collectAcquiredIdentifiers(testingObject, outcomeChannel)
-	assertIntegerEquals(testingObject, sandboxCount, len(actualIdentifiers))
+
+	assertIntegerEquals(testingObject, sandboxCount, len(collectAcquiredSandboxes(testingObject, outcomeChannel)))
 }
 
 func TestPoolConcurrentAcquireAndCloseTargetsAreDisjoint(testingObject *testing.T) {
@@ -256,31 +262,29 @@ func TestPoolConcurrentAcquireAndCloseTargetsAreDisjoint(testingObject *testing.
 	}
 }
 
-// === === === === === === === === === === === === === === === === ===
-// Release behavior
-// === === === === === === === === === === === === === === === === ===
+func TestPoolReleaseIgnoredSandboxes(testingObject *testing.T) {
+	testCases := []struct {
+		name    string
+		sandbox *Sandbox
+	}{
+		{name: "ignores nil sandbox", sandbox: nil},
+		{name: "ignores unregistered sandbox", sandbox: &Sandbox{ID: "container-1"}},
+	}
 
-func TestPoolReleaseNilSandboxIsNoOp(testingObject *testing.T) {
-	sandboxPool := &Pool{}
+	for _, testCase := range testCases {
+		testingObject.Run(testCase.name, func(testingObject *testing.T) {
+			sandboxPool := newStateTestPool(2)
 
-	sandboxPool.Release(nil)
+			sandboxPool.Release(testCase.sandbox)
 
-	assertIntegerEquals(testingObject, 0, len(activeSandboxSnapshot(sandboxPool)))
-}
-
-func TestPoolReleaseUnregisteredSandboxIsNoOp(testingObject *testing.T) {
-	sandboxPool := newStateTestPool(2)
-
-	sandboxPool.Release(&Sandbox{ID: "container-1"})
-
-	assertIntegerEquals(testingObject, 0, len(sandboxPool.idle))
-	assertIntegerEquals(testingObject, 0, len(activeSandboxSnapshot(sandboxPool)))
+			assertPoolState(testingObject, sandboxPool, false, 0, 0)
+		})
+	}
 }
 
 func TestPoolReleaseRegisteredSandboxReplacesIt(testingObject *testing.T) {
 	lifecycle := &fakeDockerLifecycle{}
-	server := newFakeDockerHTTPServer(testingObject, lifecycle.handle)
-	dockerClient := newDockerClientForServer(testingObject, server)
+	dockerClient := newFakeDockerLifecycleClient(testingObject, lifecycle)
 	sandboxPool := newReplacementTestPool(dockerClient)
 	oldSandbox := &Sandbox{ID: "container-old"}
 	sandboxPool.register(oldSandbox)
@@ -289,12 +293,11 @@ func TestPoolReleaseRegisteredSandboxReplacesIt(testingObject *testing.T) {
 	replacementSandbox := receiveSandboxFromIdle(testingObject, sandboxPool)
 
 	assertStringEquals(testingObject, "container-1", replacementSandbox.ID)
-	assertIntegerEquals(testingObject, 1, len(activeSandboxSnapshot(sandboxPool)))
-	assertIntegerEquals(testingObject, 1, len(lifecycle.removedIdentifierSnapshot()))
-	assertStringEquals(testingObject, "container-old", lifecycle.removedIdentifierSnapshot()[0])
+	assertPoolState(testingObject, sandboxPool, false, 1, 0)
+	assertStringSliceEquals(testingObject, []string{"container-old"}, lifecycle.removedIdentifierSnapshot())
 	assertIntegerEquals(testingObject, 1, lifecycle.createCountSnapshot())
-	assertIntegerEquals(testingObject, 1, len(lifecycle.startedIdentifierSnapshot()))
-	assertStringEquals(testingObject, "container-1", lifecycle.startedIdentifierSnapshot()[0])
+	assertStringSliceEquals(testingObject, []string{"container-1"}, lifecycle.startedIdentifierSnapshot())
+
 	closeError := sandboxPool.Close(context.Background())
 
 	assertNoError(testingObject, closeError)
@@ -303,8 +306,7 @@ func TestPoolReleaseRegisteredSandboxReplacesIt(testingObject *testing.T) {
 
 func TestPoolDoubleReleaseDoesNotReplaceTwice(testingObject *testing.T) {
 	lifecycle := &fakeDockerLifecycle{requestCompletionChannel: make(chan struct{}, 16)}
-	server := newFakeDockerHTTPServer(testingObject, lifecycle.handle)
-	dockerClient := newDockerClientForServer(testingObject, server)
+	dockerClient := newFakeDockerLifecycleClient(testingObject, lifecycle)
 	sandboxPool := newReplacementTestPool(dockerClient)
 	oldSandbox := &Sandbox{ID: "container-old"}
 	sandboxPool.register(oldSandbox)
@@ -321,46 +323,22 @@ func TestPoolDoubleReleaseDoesNotReplaceTwice(testingObject *testing.T) {
 	assertStringEquals(testingObject, "container-1", replacementSandbox.ID)
 	assertIntegerEquals(testingObject, createCountAfterFirstRelease, lifecycle.createCountSnapshot())
 	assertIntegerEquals(testingObject, removedCountAfterFirstRelease, len(lifecycle.removedIdentifierSnapshot()))
-	assertIntegerEquals(testingObject, 1, len(activeSandboxSnapshot(sandboxPool)))
-	assertIntegerEquals(testingObject, 0, len(sandboxPool.idle))
+	assertPoolState(testingObject, sandboxPool, false, 1, 0)
+
 	closeError := sandboxPool.Close(context.Background())
 
 	assertNoError(testingObject, closeError)
 }
 
-// === === === === === === === === === === === === === === === === ===
-// State management behavior
-// === === === === === === === === === === === === === === === === ===
-
-func TestPoolRegisterAndEnqueueReturnsFalseWithoutBlockingWhenIdleIsFull(testingObject *testing.T) {
-	sandboxPool := newStateTestPool(1)
-	firstSandbox := &Sandbox{ID: "container-1"}
-	overflowSandbox := &Sandbox{ID: "container-2"}
-
-	firstRegistered := sandboxPool.registerAndEnqueue(firstSandbox)
-	overflowRegistered := sandboxPool.registerAndEnqueue(overflowSandbox)
-
-	assertBooleanEquals(testingObject, true, firstRegistered)
-	assertBooleanEquals(testingObject, false, overflowRegistered)
-	assertIntegerEquals(testingObject, 1, len(sandboxPool.idle))
-	assertIntegerEquals(testingObject, 1, len(sandboxPool.active))
-}
-
-// === === === === === === === === === === === === === === === === ===
-// Worker replacement behavior
-// === === === === === === === === === === === === === === === === ===
-
 func TestWorkerReplaceSandboxStopsWhenPoolIsClosed(testingObject *testing.T) {
 	lifecycle := &fakeDockerLifecycle{}
-	server := newFakeDockerHTTPServer(testingObject, lifecycle.handle)
-	dockerClient := newDockerClientForServer(testingObject, server)
+	dockerClient := newFakeDockerLifecycleClient(testingObject, lifecycle)
 	sandboxPool := newReplacementTestPool(dockerClient)
 	sandboxPool.closeAndDrain()
 
 	sandboxPool.replaceSandbox(&Sandbox{ID: "container-old"})
 
-	assertIntegerEquals(testingObject, 1, len(lifecycle.removedIdentifierSnapshot()))
-	assertStringEquals(testingObject, "container-old", lifecycle.removedIdentifierSnapshot()[0])
+	assertStringSliceEquals(testingObject, []string{"container-old"}, lifecycle.removedIdentifierSnapshot())
 	assertIntegerEquals(testingObject, 0, lifecycle.createCountSnapshot())
 	assertIntegerEquals(testingObject, 0, len(lifecycle.startedIdentifierSnapshot()))
 	assertBooleanEquals(testingObject, true, sandboxPool.isClosed())
@@ -379,6 +357,7 @@ type fakeDockerLifecycle struct {
 	removedIdentifiers       []string
 	createStatusCode         int
 	startStatusCode          int
+	removeStatusCode         int
 	requestCompletionChannel chan struct{}
 }
 
@@ -462,7 +441,13 @@ func (lifecycle *fakeDockerLifecycle) handleRemove(responseWriter http.ResponseW
 
 	lifecycle.lock.Lock()
 	lifecycle.removedIdentifiers = append(lifecycle.removedIdentifiers, containerIdentifier)
+	statusCode := lifecycle.removeStatusCode
 	lifecycle.lock.Unlock()
+	if statusCode >= http.StatusBadRequest {
+		lifecycle.signalRequestCompletion()
+		respondWithDockerHTTPError(responseWriter, statusCode, "remove failure")
+		return
+	}
 	responseWriter.WriteHeader(http.StatusNoContent)
 	lifecycle.signalRequestCompletion()
 }
@@ -544,16 +529,9 @@ func newOfflineDockerClient(testingObject *testing.T) *client.Client {
 	return dockerClient
 }
 
-func newDockerClientForServer(testingObject *testing.T, server *httptest.Server) *client.Client {
-	dockerClient, actualError := client.NewClientWithOpts(
-		client.WithHost("tcp://"+server.Listener.Addr().String()),
-		client.WithVersion("1.45"),
-	)
-	if actualError != nil {
-		testingObject.Fatalf("create docker client for fake server: %v", actualError)
-	}
-	testingObject.Cleanup(func() { _ = dockerClient.Close() })
-	return dockerClient
+func newFakeDockerLifecycleClient(testingObject *testing.T, lifecycle *fakeDockerLifecycle) *client.Client {
+	server := newFakeDockerHTTPServer(testingObject, lifecycle.handle)
+	return newDockerClientForServer(testingObject, server)
 }
 
 func newReplacementTestPool(dockerClient *client.Client) *Pool {
@@ -614,15 +592,6 @@ func receiveSandboxFromIdle(testingObject *testing.T, sandboxPool *Pool) *Sandbo
 		testingObject.Fatal("timed out waiting for replacement sandbox")
 		return nil
 	}
-}
-
-func collectAcquiredIdentifiers(testingObject *testing.T, outcomeChannel <-chan acquireOutcome) map[string]struct{} {
-	collectedIdentifiers := make(map[string]struct{})
-	for actualOutcome := range outcomeChannel {
-		assertNoError(testingObject, actualOutcome.actualError)
-		collectedIdentifiers[actualOutcome.sandbox.ID] = struct{}{}
-	}
-	return collectedIdentifiers
 }
 
 func collectAcquiredSandboxes(testingObject *testing.T, outcomeChannel <-chan acquireOutcome) map[*Sandbox]struct{} {

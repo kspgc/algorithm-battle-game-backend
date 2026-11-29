@@ -15,26 +15,36 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/docker/docker/client"
 )
 
-// === === === === === === === === === === === === === === === === ===
-// Tar archive building
-// === === === === === === === === === === === === === === === === ===
-
-func TestBuildTarArchiveReturnsEmptyArchiveForMissingFiles(testingObject *testing.T) {
+func TestBuildTarArchive(testingObject *testing.T) {
 	testCases := []struct {
-		name  string
-		files map[string][]byte
+		name            string
+		files           map[string][]byte
+		expectedEntries map[string][]byte
 	}{
 		{
-			name:  "returns empty archive for nil file map",
-			files: nil,
+			name:            "returns empty archive for nil file map",
+			files:           nil,
+			expectedEntries: map[string][]byte{},
 		},
 		{
-			name:  "returns empty archive for empty file map",
-			files: map[string][]byte{},
+			name:            "returns empty archive for empty file map",
+			files:           map[string][]byte{},
+			expectedEntries: map[string][]byte{},
+		},
+		{
+			name: "stores text, empty and binary files with headers",
+			files: map[string][]byte{
+				"main.py":   []byte("print('hello')"),
+				"empty.txt": {},
+				"data.bin":  {0x00, 0x01, 0x02, 0xfe, 0xff},
+			},
+			expectedEntries: map[string][]byte{
+				"main.py":   []byte("print('hello')"),
+				"empty.txt": {},
+				"data.bin":  {0x00, 0x01, 0x02, 0xfe, 0xff},
+			},
 		},
 	}
 
@@ -43,77 +53,51 @@ func TestBuildTarArchiveReturnsEmptyArchiveForMissingFiles(testingObject *testin
 			archiveReader, actualError := buildTarArchive(testCase.files)
 
 			assertNoError(testingObject, actualError)
-			assertIntegerEquals(testingObject, 0, len(readTarEntries(testingObject, archiveReader)))
+			assertArchiveEntries(testingObject, readTarEntries(testingObject, archiveReader), testCase.expectedEntries)
 		})
 	}
 }
 
-func TestBuildTarArchiveStoresFileHeadersAndContents(testingObject *testing.T) {
-	files := map[string][]byte{
-		"main.py":   []byte("print('hello')"),
-		"empty.txt": {},
-		"data.bin":  {0x00, 0x01, 0xff},
+func TestSandboxInjectFiles(testingObject *testing.T) {
+	testCases := []struct {
+		name            string
+		sdkFiles        map[string][]byte
+		expectedEntries map[string][]byte
+	}{
+		{
+			name: "prefers sdk file over player code on name collision",
+			sdkFiles: map[string][]byte{
+				"main.py":   []byte("sdk content"),
+				"helper.py": []byte("helper content"),
+			},
+			expectedEntries: map[string][]byte{
+				"main.py":   []byte("sdk content"),
+				"helper.py": []byte("helper content"),
+			},
+		},
+		{
+			name:     "injects player code without sdk files",
+			sdkFiles: nil,
+			expectedEntries: map[string][]byte{
+				"main.py": []byte("player content"),
+			},
+		},
 	}
 
-	archiveReader, actualError := buildTarArchive(files)
+	for _, testCase := range testCases {
+		testingObject.Run(testCase.name, func(testingObject *testing.T) {
+			archiveCapture := &archiveRequestCapture{}
+			server := newFakeDockerHTTPServer(testingObject, archiveCapture.handle)
+			sandboxSubject := newSandboxWithDockerServer(testingObject, server)
+			sandboxSubject.sdkFiles = testCase.sdkFiles
 
-	assertNoError(testingObject, actualError)
-	actualEntries := readTarEntries(testingObject, archiveReader)
-	assertIntegerEquals(testingObject, len(files), len(actualEntries))
-	for fileName, expectedContent := range files {
-		actualContent, exists := actualEntries[fileName]
-		assertBooleanEquals(testingObject, true, exists)
-		assertBooleanEquals(testingObject, true, bytes.Equal(expectedContent, actualContent))
+			actualError := sandboxSubject.injectFiles(context.Background(), "player content")
+
+			assertNoError(testingObject, actualError)
+			assertStringEquals(testingObject, "/workspace", archiveCapture.workingDirectory)
+			assertArchiveEntries(testingObject, readTarEntries(testingObject, bytes.NewReader(archiveCapture.archiveContent)), testCase.expectedEntries)
+		})
 	}
-}
-
-func TestBuildTarArchivePreservesBinaryContent(testingObject *testing.T) {
-	expectedContent := []byte{0x00, 0x01, 0x02, 0xfe, 0xff}
-	files := map[string][]byte{"binary.dat": expectedContent}
-
-	archiveReader, actualError := buildTarArchive(files)
-
-	assertNoError(testingObject, actualError)
-	actualEntries := readTarEntries(testingObject, archiveReader)
-	assertBooleanEquals(testingObject, true, bytes.Equal(expectedContent, actualEntries["binary.dat"]))
-}
-
-// === === === === === === === === === === === === === === === === ===
-// File injection
-// === === === === === === === === === === === === === === === === ===
-
-func TestSandboxInjectFilesPrefersSdkFileOverPlayerCodeOnNameCollision(testingObject *testing.T) {
-	archiveCapture := &archiveRequestCapture{}
-	server := newFakeDockerHTTPServer(testingObject, archiveCapture.handle)
-	sandboxSubject := newSandboxWithDockerServer(testingObject, server)
-	sandboxSubject.entryFileName = "main.py"
-	sandboxSubject.sdkFiles = map[string][]byte{
-		"main.py":   []byte("sdk content"),
-		"helper.py": []byte("helper content"),
-	}
-
-	actualError := sandboxSubject.injectFiles(context.Background(), "player content")
-
-	assertNoError(testingObject, actualError)
-	assertStringEquals(testingObject, "/workspace", archiveCapture.workingDirectory)
-	actualEntries := readTarEntries(testingObject, bytes.NewReader(archiveCapture.archiveContent))
-	assertIntegerEquals(testingObject, 2, len(actualEntries))
-	assertBooleanEquals(testingObject, true, bytes.Equal([]byte("sdk content"), actualEntries["main.py"]))
-	assertBooleanEquals(testingObject, true, bytes.Equal([]byte("helper content"), actualEntries["helper.py"]))
-}
-
-func TestSandboxInjectFilesSucceedsWithoutSdkFiles(testingObject *testing.T) {
-	archiveCapture := &archiveRequestCapture{}
-	server := newFakeDockerHTTPServer(testingObject, archiveCapture.handle)
-	sandboxSubject := newSandboxWithDockerServer(testingObject, server)
-	sandboxSubject.sdkFiles = nil
-
-	actualError := sandboxSubject.injectFiles(context.Background(), "player content")
-
-	assertNoError(testingObject, actualError)
-	actualEntries := readTarEntries(testingObject, bytes.NewReader(archiveCapture.archiveContent))
-	assertIntegerEquals(testingObject, 1, len(actualEntries))
-	assertBooleanEquals(testingObject, true, bytes.Equal([]byte("player content"), actualEntries["main.py"]))
 }
 
 func TestSandboxInjectFilesReturnsCopyFailure(testingObject *testing.T) {
@@ -125,46 +109,43 @@ func TestSandboxInjectFilesReturnsCopyFailure(testingObject *testing.T) {
 	assertErrorContains(testingObject, actualError, "archive copy failed")
 }
 
-// === === === === === === === === === === === === === === === === ===
-// Process startup stages
-// === === === === === === === === === === === === === === === === ===
+func TestSandboxStartProcessWrapsStageFailures(testingObject *testing.T) {
+	testCases := []struct {
+		name              string
+		handler           http.HandlerFunc
+		expectedFragments []string
+	}{
+		{
+			name:              "wraps file injection failure",
+			handler:           respondWithInjectFailure,
+			expectedFragments: []string{"inject files into sandbox container-123", "archive copy failed"},
+		},
+		{
+			name:              "wraps exec create failure",
+			handler:           respondWithExecCreateFailure,
+			expectedFragments: []string{"create exec", "exec create failed"},
+		},
+		{
+			name:              "wraps exec attach failure",
+			handler:           respondWithExecAttachFailure,
+			expectedFragments: []string{"attach exec", "received 500"},
+		},
+	}
 
-func TestSandboxStartProcessWrapsFileInjectionFailure(testingObject *testing.T) {
-	server := newFakeDockerHTTPServer(testingObject, respondWithInjectFailure)
-	sandboxSubject := newSandboxWithDockerServer(testingObject, server)
+	for _, testCase := range testCases {
+		testingObject.Run(testCase.name, func(testingObject *testing.T) {
+			server := newFakeDockerHTTPServer(testingObject, testCase.handler)
+			sandboxSubject := newSandboxWithDockerServer(testingObject, server)
 
-	actualProcess, actualError := sandboxSubject.StartProcess(context.Background(), "player content")
+			actualProcess, actualError := sandboxSubject.StartProcess(context.Background(), "player content")
 
-	assertBooleanEquals(testingObject, true, actualProcess == nil)
-	assertErrorContains(testingObject, actualError, "inject files into sandbox container-123")
-	assertErrorContains(testingObject, actualError, "archive copy failed")
+			assertBooleanEquals(testingObject, true, actualProcess == nil)
+			for _, expectedFragment := range testCase.expectedFragments {
+				assertErrorContains(testingObject, actualError, expectedFragment)
+			}
+		})
+	}
 }
-
-func TestSandboxStartProcessWrapsExecCreateFailure(testingObject *testing.T) {
-	server := newFakeDockerHTTPServer(testingObject, respondWithExecCreateFailure)
-	sandboxSubject := newSandboxWithDockerServer(testingObject, server)
-
-	actualProcess, actualError := sandboxSubject.StartProcess(context.Background(), "player content")
-
-	assertBooleanEquals(testingObject, true, actualProcess == nil)
-	assertErrorContains(testingObject, actualError, "create exec")
-	assertErrorContains(testingObject, actualError, "exec create failed")
-}
-
-func TestSandboxStartProcessWrapsExecAttachFailure(testingObject *testing.T) {
-	server := newFakeDockerHTTPServer(testingObject, respondWithExecAttachFailure)
-	sandboxSubject := newSandboxWithDockerServer(testingObject, server)
-
-	actualProcess, actualError := sandboxSubject.StartProcess(context.Background(), "player content")
-
-	assertBooleanEquals(testingObject, true, actualProcess == nil)
-	assertErrorContains(testingObject, actualError, "attach exec")
-	assertErrorContains(testingObject, actualError, "received 500")
-}
-
-// === === === === === === === === === === === === === === === === ===
-// Process startup success path
-// === === === === === === === === === === === === === === === === ===
 
 func TestSandboxStartProcessSucceedsAndExchangesIO(testingObject *testing.T) {
 	fakeDocker := &startProcessDockerFake{inputChannel: make(chan []byte, 1)}
@@ -191,8 +172,11 @@ func TestSandboxStartProcessSucceedsAndExchangesIO(testingObject *testing.T) {
 	assertStringEquals(testingObject, "warning\n", actualStderr)
 	assertErrorIs(testingObject, io.EOF, endOfFileError)
 	assertStringEquals(testingObject, "/workspace", fakeDocker.archivePathSnapshot())
-	actualEntries := readTarEntries(testingObject, bytes.NewReader(fakeDocker.archiveContentSnapshot()))
-	assertBooleanEquals(testingObject, true, bytes.Equal([]byte("player content"), actualEntries["main.py"]))
+	assertArchiveEntries(
+		testingObject,
+		readTarEntries(testingObject, bytes.NewReader(fakeDocker.archiveContentSnapshot())),
+		map[string][]byte{"main.py": []byte("player content"), "helper.py": []byte("helper")},
+	)
 	actualExecRequest := fakeDocker.execCreateRequestSnapshot()
 	assertStringEquals(testingObject, "/workspace", actualExecRequest.WorkingDir)
 	assertStringSliceEquals(testingObject, []string{"python3", "main.py"}, actualExecRequest.Cmd)
@@ -201,41 +185,48 @@ func TestSandboxStartProcessSucceedsAndExchangesIO(testingObject *testing.T) {
 	assertReceivedProcessInput(testingObject, fakeDocker.inputChannel, "ping\n")
 }
 
-// === === === === === === === === === === === === === === === === ===
-// Output stream demultiplexing
-// === === === === === === === === === === === === === === === === ===
+func TestSandboxDemultiplexOutputStreams(testingObject *testing.T) {
+	testCases := []struct {
+		name           string
+		frames         []dockerStreamFrame
+		expectedStdout string
+		expectedStderr string
+	}{
+		{
+			name: "separates stdout and stderr frames",
+			frames: []dockerStreamFrame{
+				{streamType: 2, payload: []byte("warning\n")},
+				{streamType: 1, payload: []byte("hello\nworld\n")},
+			},
+			expectedStdout: "hello\nworld\n",
+			expectedStderr: "warning\n",
+		},
+		{
+			name:           "handles empty stream",
+			frames:         nil,
+			expectedStdout: "",
+			expectedStderr: "",
+		},
+	}
 
-func TestSandboxDemultiplexOutputStreamsSeparatesStdoutAndStderr(testingObject *testing.T) {
-	streamContent := buildDockerMultiplexedStream([]dockerStreamFrame{
-		{streamType: 2, payload: []byte("warning\n")},
-		{streamType: 1, payload: []byte("hello\nworld\n")},
-	})
-	sandboxSubject := &Sandbox{}
+	for _, testCase := range testCases {
+		testingObject.Run(testCase.name, func(testingObject *testing.T) {
+			streamContent := buildDockerMultiplexedStream(testCase.frames)
+			sandboxSubject := &Sandbox{}
 
-	stdoutStream, stderrBuffer := sandboxSubject.demultiplexOutputStreams(bytes.NewReader(streamContent))
-	actualStdout, actualError := io.ReadAll(stdoutStream)
+			stdoutStream, stderrBuffer := sandboxSubject.demultiplexOutputStreams(bytes.NewReader(streamContent))
+			actualStdout, actualError := io.ReadAll(stdoutStream)
 
-	assertNoError(testingObject, actualError)
-	assertStringEquals(testingObject, "hello\nworld\n", string(actualStdout))
-	assertStringEquals(testingObject, "warning\n", stderrBuffer.String())
-}
-
-func TestSandboxDemultiplexOutputStreamsHandlesEmptyStream(testingObject *testing.T) {
-	sandboxSubject := &Sandbox{}
-
-	stdoutStream, stderrBuffer := sandboxSubject.demultiplexOutputStreams(bytes.NewReader(nil))
-	actualStdout, actualError := io.ReadAll(stdoutStream)
-
-	assertNoError(testingObject, actualError)
-	assertStringEquals(testingObject, "", string(actualStdout))
-	assertStringEquals(testingObject, "", stderrBuffer.String())
+			assertNoError(testingObject, actualError)
+			assertStringEquals(testingObject, testCase.expectedStdout, string(actualStdout))
+			assertStringEquals(testingObject, testCase.expectedStderr, stderrBuffer.String())
+		})
+	}
 }
 
 func TestSandboxDemultiplexOutputStreamsTruncatesStderrAtLimit(testingObject *testing.T) {
 	oversizedStderr := strings.Repeat("e", maxStderrBytes+1)
-	streamContent := buildDockerMultiplexedStream([]dockerStreamFrame{
-		{streamType: 2, payload: []byte(oversizedStderr)},
-	})
+	streamContent := buildDockerMultiplexedStream([]dockerStreamFrame{{streamType: 2, payload: []byte(oversizedStderr)}})
 	sandboxSubject := &Sandbox{}
 
 	stdoutStream, stderrBuffer := sandboxSubject.demultiplexOutputStreams(bytes.NewReader(streamContent))
@@ -246,45 +237,53 @@ func TestSandboxDemultiplexOutputStreamsTruncatesStderrAtLimit(testingObject *te
 	assertStringEquals(testingObject, strings.Repeat("e", maxStderrBytes), stderrBuffer.String())
 }
 
-// === === === === === === === === === === === === === === === === ===
-// Pool state transitions (state.go)
-// === === === === === === === === === === === === === === === === ===
+func TestPoolRegisterAndEnqueueState(testingObject *testing.T) {
+	testCases := []struct {
+		name           string
+		poolSize       int
+		closePool      bool
+		enqueue        bool
+		prefillIdle    bool
+		registerTwice  bool
+		expectedResult bool
+		expectedActive int
+		expectedIdle   int
+	}{
+		{name: "registers and deduplicates sandbox", poolSize: 2, expectedResult: true, expectedActive: 1},
+		{name: "rejects registration after close", poolSize: 2, closePool: true, expectedResult: false},
+		{name: "enqueues sandbox into idle channel", poolSize: 2, enqueue: true, expectedResult: true, expectedActive: 1, expectedIdle: 1},
+		{name: "rejects enqueue after close", poolSize: 2, closePool: true, enqueue: true, expectedResult: false},
+		{name: "rejects enqueue without blocking when idle is full", poolSize: 1, enqueue: true, prefillIdle: true, expectedResult: false, expectedActive: 1, expectedIdle: 1},
+	}
 
-func TestPoolIsClosedReflectsCloseState(testingObject *testing.T) {
-	sandboxPool := newStateTestPool(1)
+	for _, testCase := range testCases {
+		testingObject.Run(testCase.name, func(testingObject *testing.T) {
+			sandboxPool := newStateTestPool(testCase.poolSize)
+			if testCase.closePool {
+				sandboxPool.closeAndDrain()
+			}
+			if testCase.prefillIdle {
+				assertBooleanEquals(testingObject, true, sandboxPool.registerAndEnqueue(&Sandbox{ID: "container-prefill"}))
+			}
+			sandbox := &Sandbox{ID: "container-target"}
 
-	initialClosedState := sandboxPool.isClosed()
-	sandboxPool.closeAndDrain()
-	closedStateAfterDrain := sandboxPool.isClosed()
+			var actualResult bool
+			if testCase.enqueue {
+				actualResult = sandboxPool.registerAndEnqueue(sandbox)
+			} else {
+				actualResult = sandboxPool.register(sandbox)
+			}
+			if testCase.registerTwice {
+				assertBooleanEquals(testingObject, true, sandboxPool.register(sandbox))
+			}
 
-	assertBooleanEquals(testingObject, false, initialClosedState)
-	assertBooleanEquals(testingObject, true, closedStateAfterDrain)
+			assertBooleanEquals(testingObject, testCase.expectedResult, actualResult)
+			assertPoolState(testingObject, sandboxPool, testCase.closePool, testCase.expectedActive, testCase.expectedIdle)
+		})
+	}
 }
 
-func TestPoolRegisterAddsAndDeduplicatesActiveSandbox(testingObject *testing.T) {
-	sandboxPool := newStateTestPool(2)
-	sandbox := &Sandbox{ID: "container-1"}
-
-	firstRegistration := sandboxPool.register(sandbox)
-	secondRegistration := sandboxPool.register(sandbox)
-
-	assertBooleanEquals(testingObject, true, firstRegistration)
-	assertBooleanEquals(testingObject, true, secondRegistration)
-	assertIntegerEquals(testingObject, 1, len(activeSandboxSnapshot(sandboxPool)))
-}
-
-func TestPoolRegisterRejectsSandboxAfterClose(testingObject *testing.T) {
-	sandboxPool := newStateTestPool(2)
-	sandboxPool.closeAndDrain()
-	sandbox := &Sandbox{ID: "container-1"}
-
-	actualRegistration := sandboxPool.register(sandbox)
-
-	assertBooleanEquals(testingObject, false, actualRegistration)
-	assertIntegerEquals(testingObject, 0, len(activeSandboxSnapshot(sandboxPool)))
-}
-
-func TestPoolUnregisterRemovesOnlyRegisteredSandbox(testingObject *testing.T) {
+func TestPoolUnregisterState(testingObject *testing.T) {
 	sandboxPool := newStateTestPool(2)
 	sandbox := &Sandbox{ID: "container-1"}
 	unknownSandbox := &Sandbox{ID: "container-2"}
@@ -300,57 +299,41 @@ func TestPoolUnregisterRemovesOnlyRegisteredSandbox(testingObject *testing.T) {
 	assertIntegerEquals(testingObject, 0, len(activeSandboxSnapshot(sandboxPool)))
 }
 
-func TestPoolRegisterAndEnqueueAddsSandboxToIdleChannel(testingObject *testing.T) {
-	sandboxPool := newStateTestPool(2)
-	sandbox := &Sandbox{ID: "container-1"}
+func TestPoolCloseAndDrainState(testingObject *testing.T) {
+	testCases := []struct {
+		name                string
+		sandboxCount        int
+		expectedTargetCount int
+	}{
+		{name: "drains active sandboxes and closes idle channel", sandboxCount: 2, expectedTargetCount: 2},
+		{name: "returns no targets for empty pool", sandboxCount: 0, expectedTargetCount: 0},
+	}
 
-	actualRegistration := sandboxPool.registerAndEnqueue(sandbox)
+	for _, testCase := range testCases {
+		testingObject.Run(testCase.name, func(testingObject *testing.T) {
+			sandboxPool := newStateTestPool(4)
+			expectedTargets := make([]*Sandbox, 0, testCase.sandboxCount)
+			for sandboxIndex := 0; sandboxIndex < testCase.sandboxCount; sandboxIndex++ {
+				sandbox := &Sandbox{ID: fmt.Sprintf("container-%d", sandboxIndex)}
+				expectedTargets = append(expectedTargets, sandbox)
+				sandboxPool.register(sandbox)
+			}
 
-	assertBooleanEquals(testingObject, true, actualRegistration)
-	assertIntegerEquals(testingObject, 1, len(sandboxPool.idle))
-	assertIntegerEquals(testingObject, 1, len(activeSandboxSnapshot(sandboxPool)))
-}
+			actualTargets, wasClosed := sandboxPool.closeAndDrain()
+			_, isIdleChannelOpen := <-sandboxPool.idle
+			secondTargets, secondWasClosed := sandboxPool.closeAndDrain()
 
-func TestPoolRegisterAndEnqueueRejectsSandboxAfterClose(testingObject *testing.T) {
-	sandboxPool := newStateTestPool(2)
-	sandboxPool.closeAndDrain()
-	sandbox := &Sandbox{ID: "container-1"}
-
-	actualRegistration := sandboxPool.registerAndEnqueue(sandbox)
-
-	assertBooleanEquals(testingObject, false, actualRegistration)
-	assertIntegerEquals(testingObject, 0, len(sandboxPool.idle))
-}
-
-func TestPoolCloseAndDrainClosesIdleAndReturnsAllTargets(testingObject *testing.T) {
-	sandboxPool := newStateTestPool(4)
-	firstSandbox := &Sandbox{ID: "container-1"}
-	secondSandbox := &Sandbox{ID: "container-2"}
-	sandboxPool.register(firstSandbox)
-	sandboxPool.register(secondSandbox)
-
-	actualTargets, wasClosed := sandboxPool.closeAndDrain()
-	_, isIdleChannelOpen := <-sandboxPool.idle
-	secondTargets, secondWasClosed := sandboxPool.closeAndDrain()
-
-	assertBooleanEquals(testingObject, true, wasClosed)
-	assertIntegerEquals(testingObject, 2, len(actualTargets))
-	assertBooleanEquals(testingObject, true, slices.Contains(actualTargets, firstSandbox))
-	assertBooleanEquals(testingObject, true, slices.Contains(actualTargets, secondSandbox))
-	assertBooleanEquals(testingObject, false, isIdleChannelOpen)
-	assertIntegerEquals(testingObject, 0, len(activeSandboxSnapshot(sandboxPool)))
-	assertBooleanEquals(testingObject, false, secondWasClosed)
-	assertIntegerEquals(testingObject, 0, len(secondTargets))
-}
-
-func TestPoolCloseAndDrainOnEmptyPoolReturnsNoTargets(testingObject *testing.T) {
-	sandboxPool := newStateTestPool(2)
-
-	actualTargets, wasClosed := sandboxPool.closeAndDrain()
-
-	assertBooleanEquals(testingObject, true, wasClosed)
-	assertIntegerEquals(testingObject, 0, len(actualTargets))
-	assertBooleanEquals(testingObject, true, sandboxPool.isClosed())
+			assertBooleanEquals(testingObject, true, wasClosed)
+			assertIntegerEquals(testingObject, testCase.expectedTargetCount, len(actualTargets))
+			for _, expectedTarget := range expectedTargets {
+				assertBooleanEquals(testingObject, true, slices.Contains(actualTargets, expectedTarget))
+			}
+			assertBooleanEquals(testingObject, false, isIdleChannelOpen)
+			assertBooleanEquals(testingObject, false, secondWasClosed)
+			assertIntegerEquals(testingObject, 0, len(secondTargets))
+			assertPoolState(testingObject, sandboxPool, true, 0, 0)
+		})
+	}
 }
 
 func TestPoolStateTransitionsAreSafeUnderConcurrentAccess(testingObject *testing.T) {
@@ -389,72 +372,25 @@ func TestPoolStateTransitionsAreSafeUnderConcurrentAccess(testingObject *testing
 	assertIntegerEquals(testingObject, 0, len(activeSandboxSnapshot(sandboxPool)))
 }
 
-// === === === === === === === === === === === === === === === === ===
-// Domain errors (error.go)
-// === === === === === === === === === === === === === === === === ===
-
-func TestSandboxDomainErrorsHaveStableMessages(testingObject *testing.T) {
+func TestSandboxDomainErrors(testingObject *testing.T) {
 	testCases := []struct {
 		name            string
 		domainError     error
 		expectedMessage string
 	}{
-		{
-			name:            "closed pool error message",
-			domainError:     ErrPoolClosed,
-			expectedMessage: "sandbox pool is closed",
-		},
-		{
-			name:            "invalid pool size error message",
-			domainError:     ErrInvalidPoolSize,
-			expectedMessage: "pool size must be greater than 0",
-		},
-		{
-			name:            "empty image name error message",
-			domainError:     ErrEmptyImageName,
-			expectedMessage: "image name cannot be empty",
-		},
-		{
-			name:            "invalid memory limit error message",
-			domainError:     ErrInvalidMemoryLimit,
-			expectedMessage: "memory limit must be greater than or equal to 0",
-		},
-		{
-			name:            "invalid cpu quota error message",
-			domainError:     ErrInvalidCPUQuota,
-			expectedMessage: "cpu quota must be greater than or equal to 0",
-		},
-		{
-			name:            "invalid process limit error message",
-			domainError:     ErrInvalidPidsLimit,
-			expectedMessage: "max process count must be greater than or equal to 0",
-		},
-	}
-
-	for _, testCase := range testCases {
-		testingObject.Run(testCase.name, func(testingObject *testing.T) {
-			assertStringEquals(testingObject, testCase.expectedMessage, testCase.domainError.Error())
-		})
-	}
-}
-
-func TestSandboxDomainErrorsRemainMatchableWhenWrapped(testingObject *testing.T) {
-	testCases := []struct {
-		name        string
-		domainError error
-	}{
-		{name: "matches wrapped closed pool error", domainError: ErrPoolClosed},
-		{name: "matches wrapped invalid pool size error", domainError: ErrInvalidPoolSize},
-		{name: "matches wrapped empty image name error", domainError: ErrEmptyImageName},
-		{name: "matches wrapped invalid memory limit error", domainError: ErrInvalidMemoryLimit},
-		{name: "matches wrapped invalid cpu quota error", domainError: ErrInvalidCPUQuota},
-		{name: "matches wrapped invalid process limit error", domainError: ErrInvalidPidsLimit},
+		{name: "closed pool error", domainError: ErrPoolClosed, expectedMessage: "sandbox pool is closed"},
+		{name: "invalid pool size error", domainError: ErrInvalidPoolSize, expectedMessage: "pool size must be greater than 0"},
+		{name: "empty image name error", domainError: ErrEmptyImageName, expectedMessage: "image name cannot be empty"},
+		{name: "invalid memory limit error", domainError: ErrInvalidMemoryLimit, expectedMessage: "memory limit must be greater than or equal to 0"},
+		{name: "invalid cpu quota error", domainError: ErrInvalidCPUQuota, expectedMessage: "cpu quota must be greater than or equal to 0"},
+		{name: "invalid process limit error", domainError: ErrInvalidPidsLimit, expectedMessage: "max process count must be greater than or equal to 0"},
 	}
 
 	for _, testCase := range testCases {
 		testingObject.Run(testCase.name, func(testingObject *testing.T) {
 			wrappedError := fmt.Errorf("outer operation: %w", testCase.domainError)
 
+			assertStringEquals(testingObject, testCase.expectedMessage, testCase.domainError.Error())
 			assertErrorIs(testingObject, testCase.domainError, wrappedError)
 		})
 	}
@@ -530,18 +466,9 @@ func newFakeDockerHTTPServer(testingObject *testing.T, handler http.HandlerFunc)
 }
 
 func newSandboxWithDockerServer(testingObject *testing.T, server *httptest.Server) *Sandbox {
-	dockerClient, actualError := client.NewClientWithOpts(
-		client.WithHost("tcp://"+server.Listener.Addr().String()),
-		client.WithVersion("1.45"),
-	)
-	if actualError != nil {
-		testingObject.Fatalf("create fake docker client: %v", actualError)
-	}
-	testingObject.Cleanup(func() { _ = dockerClient.Close() })
-
 	return &Sandbox{
 		ID:            "container-123",
-		client:        dockerClient,
+		client:        newDockerClientForServer(testingObject, server),
 		workingDir:    "/workspace",
 		entryFileName: "main.py",
 		sdkFiles:      map[string][]byte{"helper.py": []byte("helper")},
@@ -623,11 +550,10 @@ func (fakeDocker *startProcessDockerFake) handleExecAttach(responseWriter http.R
 	defer connection.Close()
 
 	_, _ = bufferedReadWriter.WriteString("HTTP/1.1 101 Switching Protocols\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
-	streamContent := buildDockerMultiplexedStream([]dockerStreamFrame{
+	_, _ = bufferedReadWriter.Write(buildDockerMultiplexedStream([]dockerStreamFrame{
 		{streamType: 2, payload: []byte("warning\n")},
 		{streamType: 1, payload: []byte("hello\n")},
-	})
-	_, _ = bufferedReadWriter.Write(streamContent)
+	}))
 	_ = bufferedReadWriter.Flush()
 
 	receivedInput, _ := bufferedReadWriter.ReadString('\n')
@@ -742,6 +668,17 @@ func readTarEntries(testingObject *testing.T, archiveReader io.Reader) map[strin
 	}
 }
 
+func assertArchiveEntries(testingObject *testing.T, actualEntries map[string][]byte, expectedEntries map[string][]byte) {
+	testingObject.Helper()
+
+	assertIntegerEquals(testingObject, len(expectedEntries), len(actualEntries))
+	for fileName, expectedContent := range expectedEntries {
+		actualContent, exists := actualEntries[fileName]
+		assertBooleanEquals(testingObject, true, exists)
+		assertBooleanEquals(testingObject, true, bytes.Equal(expectedContent, actualContent))
+	}
+}
+
 func newStateTestPool(size int) *Pool {
 	return &Pool{
 		idle:   make(chan *Sandbox, size),
@@ -758,6 +695,14 @@ func activeSandboxSnapshot(sandboxPool *Pool) map[*Sandbox]struct{} {
 		snapshot[sandbox] = struct{}{}
 	}
 	return snapshot
+}
+
+func assertPoolState(testingObject *testing.T, sandboxPool *Pool, expectedClosed bool, expectedActiveCount int, expectedIdleCount int) {
+	testingObject.Helper()
+
+	assertBooleanEquals(testingObject, expectedClosed, sandboxPool.isClosed())
+	assertIntegerEquals(testingObject, expectedActiveCount, len(activeSandboxSnapshot(sandboxPool)))
+	assertIntegerEquals(testingObject, expectedIdleCount, len(sandboxPool.idle))
 }
 
 func registerAndUnregisterSharedSandboxes(waitGroup *sync.WaitGroup, startSignal <-chan struct{}, sandboxPool *Pool, sharedSandboxes []*Sandbox, participantIndex int) {

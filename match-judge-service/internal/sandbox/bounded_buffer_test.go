@@ -6,9 +6,10 @@ import (
 	"testing"
 )
 
-// === === === === === === === === === === === === === === === === ===
-// Boundary and capacity tests
-// === === === === === === === === === === === === === === === === ===
+type writeOutcome struct {
+	writtenLength int
+	writeError    error
+}
 
 func TestBoundedBufferWriteBoundaryBehavior(testingObject *testing.T) {
 	testCases := []struct {
@@ -18,41 +19,11 @@ func TestBoundedBufferWriteBoundaryBehavior(testingObject *testing.T) {
 		expectedStoredContent string
 		expectedWrittenLength int
 	}{
-		{
-			name:                  "stores nothing when capacity is zero",
-			maximumBytes:          0,
-			dataToWrite:           []byte("data"),
-			expectedStoredContent: "",
-			expectedWrittenLength: 4,
-		},
-		{
-			name:                  "accepts empty data and keeps content unchanged",
-			maximumBytes:          8,
-			dataToWrite:           []byte(""),
-			expectedStoredContent: "",
-			expectedWrittenLength: 0,
-		},
-		{
-			name:                  "stores all data when size exactly reaches capacity",
-			maximumBytes:          5,
-			dataToWrite:           []byte("hello"),
-			expectedStoredContent: "hello",
-			expectedWrittenLength: 5,
-		},
-		{
-			name:                  "truncates data when size exceeds capacity and reports original length",
-			maximumBytes:          5,
-			dataToWrite:           []byte("hello world"),
-			expectedStoredContent: "hello",
-			expectedWrittenLength: 11,
-		},
-		{
-			name:                  "stores nothing when capacity is negative",
-			maximumBytes:          -1,
-			dataToWrite:           []byte("data"),
-			expectedStoredContent: "",
-			expectedWrittenLength: 4,
-		},
+		{name: "stores nothing when capacity is zero", maximumBytes: 0, dataToWrite: []byte("data"), expectedStoredContent: "", expectedWrittenLength: 4},
+		{name: "accepts empty data and keeps content unchanged", maximumBytes: 8, dataToWrite: []byte(""), expectedStoredContent: "", expectedWrittenLength: 0},
+		{name: "stores all data when size exactly reaches capacity", maximumBytes: 5, dataToWrite: []byte("hello"), expectedStoredContent: "hello", expectedWrittenLength: 5},
+		{name: "truncates data when size exceeds capacity and reports original length", maximumBytes: 5, dataToWrite: []byte("hello world"), expectedStoredContent: "hello", expectedWrittenLength: 11},
+		{name: "stores nothing when capacity is negative", maximumBytes: -1, dataToWrite: []byte("data"), expectedStoredContent: "", expectedWrittenLength: 4},
 	}
 
 	for _, testCase := range testCases {
@@ -68,50 +39,39 @@ func TestBoundedBufferWriteBoundaryBehavior(testingObject *testing.T) {
 	}
 }
 
-func TestBoundedBufferWriteStopsAcceptingDataAtCapacity(testingObject *testing.T) {
-	boundedBufferSubject := newBoundedBuffer(5)
+func TestBoundedBufferSequentialWrites(testingObject *testing.T) {
+	testCases := []struct {
+		name                  string
+		maximumBytes          int
+		payloads              [][]byte
+		expectedStoredContent string
+	}{
+		{
+			name:                  "stops accepting data at capacity",
+			maximumBytes:          5,
+			payloads:              [][]byte{[]byte("abc"), []byte("def"), []byte("ghi")},
+			expectedStoredContent: "abcde",
+		},
+		{
+			name:                  "truncates only the overflowing chunk",
+			maximumBytes:          10,
+			payloads:              [][]byte{[]byte("1234567"), []byte("8901234")},
+			expectedStoredContent: "1234567890",
+		},
+	}
 
-	firstWrittenLength, firstError := boundedBufferSubject.Write([]byte("abc"))
-	secondWrittenLength, secondError := boundedBufferSubject.Write([]byte("def"))
-	thirdWrittenLength, thirdError := boundedBufferSubject.Write([]byte("ghi"))
+	for _, testCase := range testCases {
+		testingObject.Run(testCase.name, func(testingObject *testing.T) {
+			boundedBufferSubject := newBoundedBuffer(testCase.maximumBytes)
 
-	assertNoWriteError(testingObject, firstError)
-	assertNoWriteError(testingObject, secondError)
-	assertNoWriteError(testingObject, thirdError)
-	assertIntegerEquals(testingObject, 3, firstWrittenLength)
-	assertIntegerEquals(testingObject, 3, secondWrittenLength)
-	assertIntegerEquals(testingObject, 3, thirdWrittenLength)
-	assertStringEquals(testingObject, "abcde", boundedBufferSubject.String())
-}
+			actualWrittenLengths := writePayloads(testingObject, boundedBufferSubject, testCase.payloads)
 
-func TestBoundedBufferWriteTruncatesOnlyOverflowingChunk(testingObject *testing.T) {
-	boundedBufferSubject := newBoundedBuffer(10)
-
-	firstWrittenLength, firstError := boundedBufferSubject.Write([]byte("1234567"))
-	secondWrittenLength, secondError := boundedBufferSubject.Write([]byte("8901234"))
-
-	assertNoWriteError(testingObject, firstError)
-	assertNoWriteError(testingObject, secondError)
-	assertIntegerEquals(testingObject, 7, firstWrittenLength)
-	assertIntegerEquals(testingObject, 7, secondWrittenLength)
-	assertStringEquals(testingObject, "1234567890", boundedBufferSubject.String())
-}
-
-func TestBoundedBufferStringReturnsEmptyContentForZeroCapacity(testingObject *testing.T) {
-	boundedBufferSubject := newBoundedBuffer(0)
-
-	actualContent := boundedBufferSubject.String()
-
-	assertStringEquals(testingObject, "", actualContent)
-}
-
-// === === === === === === === === === === === === === === === === ===
-// Concurrency tests
-// === === === === === === === === === === === === === === === === ===
-
-type writeOutcome struct {
-	writtenLength int
-	writeError    error
+			for payloadIndex, actualWrittenLength := range actualWrittenLengths {
+				assertIntegerEquals(testingObject, len(testCase.payloads[payloadIndex]), actualWrittenLength)
+			}
+			assertStringEquals(testingObject, testCase.expectedStoredContent, boundedBufferSubject.String())
+		})
+	}
 }
 
 func TestBoundedBufferConcurrentWrites(testingObject *testing.T) {
@@ -126,20 +86,16 @@ func TestBoundedBufferConcurrentWrites(testingObject *testing.T) {
 	waitGroup := &sync.WaitGroup{}
 	startSignal := make(chan struct{})
 	writtenLengthChannel := make(chan writeOutcome, writerCount)
-
 	for writerIndex := 0; writerIndex < writerCount; writerIndex++ {
 		waitGroup.Add(1)
-		go writeSingleChunk(waitGroup, startSignal, boundedBufferSubject, []byte("abcdefg"), writtenLengthChannel)
+		go writeRepeatedly(waitGroup, startSignal, boundedBufferSubject, []byte("abcdefg"), 1, writtenLengthChannel)
 	}
 
 	close(startSignal)
 	waitGroup.Wait()
 	close(writtenLengthChannel)
 
-	for actualOutcome := range writtenLengthChannel {
-		assertNoWriteError(testingObject, actualOutcome.writeError)
-		assertIntegerEquals(testingObject, writeSize, actualOutcome.writtenLength)
-	}
+	assertWriteOutcomes(testingObject, writtenLengthChannel, writeSize)
 	assertStringEquals(testingObject, expectedStoredContent, boundedBufferSubject.String())
 }
 
@@ -158,12 +114,10 @@ func TestBoundedBufferConcurrentReadsAndWrites(testingObject *testing.T) {
 	dataToWrite := []byte("abcdefg")
 	expectedStoredContent := strings.Repeat("abcdefg", maximumBytes/len(dataToWrite)+1)[:maximumBytes]
 	writtenLengthChannel := make(chan writeOutcome, writerCount*writeIterations)
-
 	for writerIndex := 0; writerIndex < writerCount; writerIndex++ {
 		waitGroup.Add(1)
 		go writeRepeatedly(waitGroup, startSignal, boundedBufferSubject, dataToWrite, writeIterations, writtenLengthChannel)
 	}
-
 	for readerIndex := 0; readerIndex < readerCount; readerIndex++ {
 		waitGroup.Add(1)
 		go readRepeatedly(waitGroup, startSignal, testingObject, boundedBufferSubject, readIterations, maximumBytes, expectedStoredContent)
@@ -173,23 +127,20 @@ func TestBoundedBufferConcurrentReadsAndWrites(testingObject *testing.T) {
 	waitGroup.Wait()
 	close(writtenLengthChannel)
 
-	for actualOutcome := range writtenLengthChannel {
-		assertNoWriteError(testingObject, actualOutcome.writeError)
-		assertIntegerEquals(testingObject, len(dataToWrite), actualOutcome.writtenLength)
-	}
+	assertWriteOutcomes(testingObject, writtenLengthChannel, len(dataToWrite))
 	assertStringEquals(testingObject, expectedStoredContent, boundedBufferSubject.String())
 }
 
-// === === === === === === === === === === === === === === === === ===
-// Test helpers
-// === === === === === === === === === === === === === === === === ===
+func writePayloads(testingObject *testing.T, boundedBufferSubject *boundedBuffer, payloads [][]byte) []int {
+	testingObject.Helper()
 
-func writeSingleChunk(waitGroup *sync.WaitGroup, startSignal <-chan struct{}, boundedBufferSubject *boundedBuffer, dataToWrite []byte, writtenLengthChannel chan<- writeOutcome) {
-	defer waitGroup.Done()
-	<-startSignal
-
-	writtenLength, writeError := boundedBufferSubject.Write(dataToWrite)
-	writtenLengthChannel <- writeOutcome{writtenLength: writtenLength, writeError: writeError}
+	writtenLengths := make([]int, 0, len(payloads))
+	for _, payload := range payloads {
+		writtenLength, actualError := boundedBufferSubject.Write(payload)
+		assertNoWriteError(testingObject, actualError)
+		writtenLengths = append(writtenLengths, writtenLength)
+	}
+	return writtenLengths
 }
 
 func writeRepeatedly(waitGroup *sync.WaitGroup, startSignal <-chan struct{}, boundedBufferSubject *boundedBuffer, dataToWrite []byte, iterations int, writtenLengthChannel chan<- writeOutcome) {
@@ -215,6 +166,15 @@ func readRepeatedly(waitGroup *sync.WaitGroup, startSignal <-chan struct{}, test
 		if actualContent != expectedStoredContent[:len(actualContent)] {
 			testingObject.Errorf("bounded buffer content %q is not the expected prefix %q", actualContent, expectedStoredContent)
 		}
+	}
+}
+
+func assertWriteOutcomes(testingObject *testing.T, writtenLengthChannel <-chan writeOutcome, expectedWrittenLength int) {
+	testingObject.Helper()
+
+	for actualOutcome := range writtenLengthChannel {
+		assertNoWriteError(testingObject, actualOutcome.writeError)
+		assertIntegerEquals(testingObject, expectedWrittenLength, actualOutcome.writtenLength)
 	}
 }
 

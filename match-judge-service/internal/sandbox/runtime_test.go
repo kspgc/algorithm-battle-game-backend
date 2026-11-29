@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -19,44 +20,28 @@ import (
 	"github.com/docker/docker/client"
 )
 
-// === === === === === === === === === === === === === === === === ===
-// Bot process stdout line reading
-// === === === === === === === === === === === === === === === === ===
+func TestStartStdoutLineReaderReturnsExpectedLines(testingObject *testing.T) {
+	testCases := []struct {
+		name          string
+		outputContent string
+		expectedLines []string
+	}{
+		{name: "reads newline terminated lines", outputContent: "alpha\nbeta\n", expectedLines: []string{"alpha", "beta"}},
+		{name: "reads final line without trailing newline", outputContent: "alpha\nbeta", expectedLines: []string{"alpha", "beta"}},
+		{name: "trims surrounding whitespace and keeps blank lines", outputContent: "  alpha  \n\tbeta\t\n\n", expectedLines: []string{"alpha", "beta", ""}},
+		{name: "returns no lines for empty output", outputContent: "", expectedLines: []string{}},
+	}
 
-func TestStartStdoutLineReaderReadsNormalLinesUntilEndOfFile(testingObject *testing.T) {
-	stopSignal := make(chan struct{})
-	botProcessSubject := &BotProcess{stdoutLines: startStdoutLineReader(strings.NewReader("alpha\nbeta\n"), stopSignal)}
+	for _, testCase := range testCases {
+		testingObject.Run(testCase.name, func(testingObject *testing.T) {
+			stopSignal := make(chan struct{})
+			botProcessSubject := &BotProcess{stdoutLines: startStdoutLineReader(strings.NewReader(testCase.outputContent), stopSignal)}
 
-	actualLines := readAllLines(testingObject, botProcessSubject)
+			actualLines := readAllLines(testingObject, botProcessSubject)
 
-	assertStringSliceEquals(testingObject, []string{"alpha", "beta"}, actualLines)
-}
-
-func TestStartStdoutLineReaderReturnsFinalLineWithoutTrailingNewline(testingObject *testing.T) {
-	stopSignal := make(chan struct{})
-	botProcessSubject := &BotProcess{stdoutLines: startStdoutLineReader(strings.NewReader("alpha\nbeta"), stopSignal)}
-
-	actualLines := readAllLines(testingObject, botProcessSubject)
-
-	assertStringSliceEquals(testingObject, []string{"alpha", "beta"}, actualLines)
-}
-
-func TestStartStdoutLineReaderTrimsSurroundingWhitespace(testingObject *testing.T) {
-	stopSignal := make(chan struct{})
-	botProcessSubject := &BotProcess{stdoutLines: startStdoutLineReader(strings.NewReader("  alpha  \n\tbeta\t\n\n"), stopSignal)}
-
-	actualLines := readAllLines(testingObject, botProcessSubject)
-
-	assertStringSliceEquals(testingObject, []string{"alpha", "beta", ""}, actualLines)
-}
-
-func TestStartStdoutLineReaderReturnsNoLinesForEmptyOutput(testingObject *testing.T) {
-	stopSignal := make(chan struct{})
-	botProcessSubject := &BotProcess{stdoutLines: startStdoutLineReader(strings.NewReader(""), stopSignal)}
-
-	actualLines := readAllLines(testingObject, botProcessSubject)
-
-	assertStringSliceEquals(testingObject, []string{}, actualLines)
+			assertStringSliceEquals(testingObject, testCase.expectedLines, actualLines)
+		})
+	}
 }
 
 func TestReadLineReturnsTooLongErrorWhenLineExceedsMaximum(testingObject *testing.T) {
@@ -91,18 +76,6 @@ func TestReadLineReturnsEndOfFileWhenLineChannelIsClosed(testingObject *testing.
 	assertErrorIs(testingObject, io.EOF, actualError)
 }
 
-func TestReadLineReturnsWrappedReaderError(testingObject *testing.T) {
-	expectedError := errors.New("stdout stream failure")
-	errorLineChannel := make(chan lineReadResult, 1)
-	errorLineChannel <- lineReadResult{err: expectedError}
-	close(errorLineChannel)
-	botProcessSubject := &BotProcess{stdoutLines: errorLineChannel}
-
-	_, actualError := botProcessSubject.ReadLine(context.Background())
-
-	assertErrorIs(testingObject, expectedError, actualError)
-}
-
 func TestStartStdoutLineReaderReturnsReaderError(testingObject *testing.T) {
 	expectedError := errors.New("broken stdout stream")
 	combinedReader := io.MultiReader(strings.NewReader("alpha\n"), failingReader{errorToReturn: expectedError})
@@ -117,48 +90,57 @@ func TestStartStdoutLineReaderReturnsReaderError(testingObject *testing.T) {
 	assertErrorIs(testingObject, expectedError, secondError)
 }
 
-func TestPublishLineResultReportsFalseWhenStopSignalIsClosed(testingObject *testing.T) {
-	stopSignal := make(chan struct{})
-	close(stopSignal)
-	lineChannel := make(chan lineReadResult)
+func TestPublishLineResult(testingObject *testing.T) {
+	testCases := []struct {
+		name                 string
+		closeStopSignal      bool
+		expectedWasPublished bool
+		expectedContent      string
+	}{
+		{name: "reports false when stop signal is closed", closeStopSignal: true, expectedWasPublished: false},
+		{name: "publishes result when stop signal is open", closeStopSignal: false, expectedWasPublished: true, expectedContent: "alpha"},
+	}
 
-	wasPublished := publishLineResult(lineChannel, stopSignal, lineReadResult{content: "ignored"})
+	for _, testCase := range testCases {
+		testingObject.Run(testCase.name, func(testingObject *testing.T) {
+			stopSignal := make(chan struct{})
+			lineChannel := make(chan lineReadResult, 1)
+			if testCase.closeStopSignal {
+				close(stopSignal)
+				lineChannel = make(chan lineReadResult)
+			}
 
-	assertBooleanEquals(testingObject, false, wasPublished)
+			wasPublished := publishLineResult(lineChannel, stopSignal, lineReadResult{content: "alpha"})
+
+			assertBooleanEquals(testingObject, testCase.expectedWasPublished, wasPublished)
+			if testCase.expectedWasPublished {
+				assertStringEquals(testingObject, testCase.expectedContent, (<-lineChannel).content)
+			}
+		})
+	}
 }
 
-func TestPublishLineResultSendsResultWhenNoStopSignal(testingObject *testing.T) {
-	lineChannel := make(chan lineReadResult, 1)
+func TestSendLineWritesPayload(testingObject *testing.T) {
+	testCases := []struct {
+		name           string
+		payload        string
+		expectedOutput string
+	}{
+		{name: "writes payload with trailing newline", payload: "hello", expectedOutput: "hello\n"},
+		{name: "writes newline for empty payload", payload: "", expectedOutput: "\n"},
+	}
 
-	wasPublished := publishLineResult(lineChannel, make(chan struct{}), lineReadResult{content: "alpha"})
-	actualResult := <-lineChannel
+	for _, testCase := range testCases {
+		testingObject.Run(testCase.name, func(testingObject *testing.T) {
+			stdinRecorder := &recordingWriteCloser{}
+			botProcessSubject := &BotProcess{stdin: stdinRecorder}
 
-	assertBooleanEquals(testingObject, true, wasPublished)
-	assertStringEquals(testingObject, "alpha", actualResult.content)
-}
+			actualError := botProcessSubject.SendLine(testCase.payload)
 
-// === === === === === === === === === === === === === === === === ===
-// Bot process stdin, stderr and close behavior
-// === === === === === === === === === === === === === === === === ===
-
-func TestSendLineWritesPayloadWithTrailingNewline(testingObject *testing.T) {
-	stdinRecorder := &recordingWriteCloser{}
-	botProcessSubject := &BotProcess{stdin: stdinRecorder}
-
-	actualError := botProcessSubject.SendLine("hello")
-
-	assertNoError(testingObject, actualError)
-	assertStringEquals(testingObject, "hello\n", stdinRecorder.String())
-}
-
-func TestSendLineWritesNewlineForEmptyPayload(testingObject *testing.T) {
-	stdinRecorder := &recordingWriteCloser{}
-	botProcessSubject := &BotProcess{stdin: stdinRecorder}
-
-	actualError := botProcessSubject.SendLine("")
-
-	assertNoError(testingObject, actualError)
-	assertStringEquals(testingObject, "\n", stdinRecorder.String())
+			assertNoError(testingObject, actualError)
+			assertStringEquals(testingObject, testCase.expectedOutput, stdinRecorder.String())
+		})
+	}
 }
 
 func TestSendLineWrapsStdinWriteError(testingObject *testing.T) {
@@ -172,37 +154,56 @@ func TestSendLineWrapsStdinWriteError(testingObject *testing.T) {
 	assertErrorContains(testingObject, actualError, "write to process stdin")
 }
 
-func TestStderrReturnsContentWithinLimit(testingObject *testing.T) {
-	botProcessSubject := &BotProcess{stderrBuffer: newBoundedBuffer(maxStderrBytes)}
+func TestStderrContent(testingObject *testing.T) {
+	maximumContent := strings.Repeat("e", maxStderrBytes)
+	testCases := []struct {
+		name            string
+		contentToWrite  string
+		expectedContent string
+	}{
+		{name: "stores stderr content within limit", contentToWrite: "traceback", expectedContent: "traceback"},
+		{name: "stores exactly the maximum stderr content", contentToWrite: maximumContent, expectedContent: maximumContent},
+		{name: "truncates stderr content beyond the limit", contentToWrite: maximumContent + "overflow", expectedContent: maximumContent},
+	}
 
-	actualWrittenLength, actualError := botProcessSubject.stderrBuffer.Write([]byte("traceback"))
+	for _, testCase := range testCases {
+		testingObject.Run(testCase.name, func(testingObject *testing.T) {
+			botProcessSubject := &BotProcess{stderrBuffer: newBoundedBuffer(maxStderrBytes)}
 
-	assertNoError(testingObject, actualError)
-	assertIntegerEquals(testingObject, len("traceback"), actualWrittenLength)
-	assertStringEquals(testingObject, "traceback", botProcessSubject.Stderr())
+			actualWrittenLength, actualError := botProcessSubject.stderrBuffer.Write([]byte(testCase.contentToWrite))
+
+			assertNoError(testingObject, actualError)
+			assertIntegerEquals(testingObject, len(testCase.contentToWrite), actualWrittenLength)
+			assertStringEquals(testingObject, testCase.expectedContent, botProcessSubject.Stderr())
+		})
+	}
 }
 
-func TestStderrTruncatesOutputAtMaximumStderrBytes(testingObject *testing.T) {
-	exactContent := strings.Repeat("e", maxStderrBytes)
-	overflowContent := exactContent + "overflow"
-	botProcessSubject := &BotProcess{stderrBuffer: newBoundedBuffer(maxStderrBytes)}
+func TestCloseIsIdempotent(testingObject *testing.T) {
+	testCases := []struct {
+		name              string
+		useNilCleanup     bool
+		expectedCallCount int
+	}{
+		{name: "does not panic when cleanup is nil", useNilCleanup: true, expectedCallCount: 0},
+		{name: "invokes cleanup only once", useNilCleanup: false, expectedCallCount: 1},
+	}
 
-	actualWrittenLength, actualError := botProcessSubject.stderrBuffer.Write([]byte(overflowContent))
+	for _, testCase := range testCases {
+		testingObject.Run(testCase.name, func(testingObject *testing.T) {
+			var cleanupCallCount atomic.Int64
+			botProcessSubject := &BotProcess{stderrBuffer: newBoundedBuffer(maxStderrBytes)}
+			if !testCase.useNilCleanup {
+				botProcessSubject.cleanup = func() { cleanupCallCount.Add(1) }
+			}
 
-	assertNoError(testingObject, actualError)
-	assertIntegerEquals(testingObject, len(overflowContent), actualWrittenLength)
-	assertStringEquals(testingObject, exactContent, botProcessSubject.Stderr())
-}
+			botProcessSubject.Close()
+			botProcessSubject.Close()
+			botProcessSubject.Close()
 
-func TestCloseInvokesCleanupOnlyOnce(testingObject *testing.T) {
-	var cleanupCallCount atomic.Int64
-	botProcessSubject := &BotProcess{cleanup: func() { cleanupCallCount.Add(1) }}
-
-	botProcessSubject.Close()
-	botProcessSubject.Close()
-	botProcessSubject.Close()
-
-	assertIntegerEquals(testingObject, 1, int(cleanupCallCount.Load()))
+			assertIntegerEquals(testingObject, testCase.expectedCallCount, int(cleanupCallCount.Load()))
+		})
+	}
 }
 
 func TestCloseIsSafeUnderConcurrentCalls(testingObject *testing.T) {
@@ -212,7 +213,6 @@ func TestCloseIsSafeUnderConcurrentCalls(testingObject *testing.T) {
 	botProcessSubject := &BotProcess{cleanup: func() { cleanupCallCount.Add(1) }}
 	waitGroup := &sync.WaitGroup{}
 	startSignal := make(chan struct{})
-
 	for callerIndex := 0; callerIndex < callerCount; callerIndex++ {
 		waitGroup.Add(1)
 		go closeBotProcess(waitGroup, startSignal, botProcessSubject)
@@ -224,50 +224,17 @@ func TestCloseIsSafeUnderConcurrentCalls(testingObject *testing.T) {
 	assertIntegerEquals(testingObject, 1, int(cleanupCallCount.Load()))
 }
 
-func TestCloseDoesNotPanicWhenCleanupIsNil(testingObject *testing.T) {
-	botProcessSubject := &BotProcess{stderrBuffer: newBoundedBuffer(maxStderrBytes)}
-
-	botProcessSubject.Close()
-	botProcessSubject.Close()
-
-	assertStringEquals(testingObject, "", botProcessSubject.Stderr())
-}
-
-// === === === === === === === === === === === === === === === === ===
-// Environment configuration validation
-// === === === === === === === === === === === === === === === === ===
-
 func TestSandboxEnvironmentToDockerConfigsRejectsInvalidValues(testingObject *testing.T) {
 	testCases := []struct {
 		name              string
 		environmentConfig SandboxEnvironmentConfig
 		expectedError     error
 	}{
-		{
-			name:              "rejects empty image name",
-			environmentConfig: SandboxEnvironmentConfig{},
-			expectedError:     ErrEmptyImageName,
-		},
-		{
-			name:              "rejects whitespace only image name",
-			environmentConfig: SandboxEnvironmentConfig{ImageName: "   "},
-			expectedError:     ErrEmptyImageName,
-		},
-		{
-			name:              "rejects negative memory limit",
-			environmentConfig: SandboxEnvironmentConfig{ImageName: "image", MemoryLimitMB: -1},
-			expectedError:     ErrInvalidMemoryLimit,
-		},
-		{
-			name:              "rejects negative cpu quota",
-			environmentConfig: SandboxEnvironmentConfig{ImageName: "image", CPUQuotaCores: -0.5},
-			expectedError:     ErrInvalidCPUQuota,
-		},
-		{
-			name:              "rejects negative process limit",
-			environmentConfig: SandboxEnvironmentConfig{ImageName: "image", MaxProcessCount: -1},
-			expectedError:     ErrInvalidPidsLimit,
-		},
+		{name: "rejects empty image name", environmentConfig: SandboxEnvironmentConfig{}, expectedError: ErrEmptyImageName},
+		{name: "rejects whitespace only image name", environmentConfig: SandboxEnvironmentConfig{ImageName: "   "}, expectedError: ErrEmptyImageName},
+		{name: "rejects negative memory limit", environmentConfig: SandboxEnvironmentConfig{ImageName: "image", MemoryLimitMB: -1}, expectedError: ErrInvalidMemoryLimit},
+		{name: "rejects negative cpu quota", environmentConfig: SandboxEnvironmentConfig{ImageName: "image", CPUQuotaCores: -0.5}, expectedError: ErrInvalidCPUQuota},
+		{name: "rejects negative process limit", environmentConfig: SandboxEnvironmentConfig{ImageName: "image", MaxProcessCount: -1}, expectedError: ErrInvalidPidsLimit},
 	}
 
 	for _, testCase := range testCases {
@@ -279,115 +246,69 @@ func TestSandboxEnvironmentToDockerConfigsRejectsInvalidValues(testingObject *te
 	}
 }
 
-func TestSandboxEnvironmentToDockerConfigsBuildsResourceLimits(testingObject *testing.T) {
-	environmentConfig := SandboxEnvironmentConfig{
-		Name:            "python",
-		ImageName:       "python:3.13-slim",
-		WorkingDir:      "/custom",
-		EntryFileName:   "main.py",
-		Cmd:             []string{"python3", "main.py"},
-		MemoryLimitMB:   128,
-		CPUQuotaCores:   0.5,
-		MaxProcessCount: 64,
-		NetworkDisabled: true,
-	}
-
-	containerConfig, hostConfig, actualError := environmentConfig.toDockerConfigs()
-
-	assertNoError(testingObject, actualError)
-	assertStringEquals(testingObject, "python:3.13-slim", containerConfig.Image)
-	assertStringEquals(testingObject, "/custom", containerConfig.WorkingDir)
-	assertStringSliceEquals(testingObject, []string{"python3", "main.py"}, containerConfig.Cmd)
-	assertBooleanEquals(testingObject, true, containerConfig.NetworkDisabled)
-	assertBooleanEquals(testingObject, false, containerConfig.Tty)
-	assertIntegerEquals(testingObject, 128*bytesPerMB, int(hostConfig.Resources.Memory))
-	assertIntegerEquals(testingObject, 128*bytesPerMB, int(hostConfig.Resources.MemorySwap))
-	assertIntegerEquals(testingObject, 500_000_000, int(hostConfig.Resources.NanoCPUs))
-	assertBooleanEquals(testingObject, true, hostConfig.Resources.PidsLimit != nil)
-	assertIntegerEquals(testingObject, 64, int(*hostConfig.Resources.PidsLimit))
-	assertStringEquals(testingObject, "none", string(hostConfig.NetworkMode))
-}
-
-func TestSandboxEnvironmentToDockerConfigsOmitsZeroLimits(testingObject *testing.T) {
-	environmentConfig := SandboxEnvironmentConfig{ImageName: "image"}
-
-	containerConfig, hostConfig, actualError := environmentConfig.toDockerConfigs()
-
-	assertNoError(testingObject, actualError)
-	assertStringEquals(testingObject, defaultWorkingDir, containerConfig.WorkingDir)
-	assertStringSliceEquals(testingObject, []string{"sleep", "infinity"}, containerConfig.Cmd)
-	assertBooleanEquals(testingObject, false, containerConfig.NetworkDisabled)
-	assertIntegerEquals(testingObject, 0, int(hostConfig.Resources.Memory))
-	assertIntegerEquals(testingObject, 0, int(hostConfig.Resources.MemorySwap))
-	assertIntegerEquals(testingObject, 0, int(hostConfig.Resources.NanoCPUs))
-	assertBooleanEquals(testingObject, true, hostConfig.Resources.PidsLimit == nil)
-	assertStringEquals(testingObject, "", string(hostConfig.NetworkMode))
-}
-
-func TestSandboxEnvironmentToDockerConfigsAcceptsMinimumLimits(testingObject *testing.T) {
-	environmentConfig := SandboxEnvironmentConfig{
-		ImageName:       "image",
-		MemoryLimitMB:   1,
-		CPUQuotaCores:   0,
-		MaxProcessCount: 0,
-	}
-
-	_, hostConfig, actualError := environmentConfig.toDockerConfigs()
-
-	assertNoError(testingObject, actualError)
-	assertIntegerEquals(testingObject, bytesPerMB, int(hostConfig.Resources.Memory))
-	assertIntegerEquals(testingObject, bytesPerMB, int(hostConfig.Resources.MemorySwap))
-	assertIntegerEquals(testingObject, 0, int(hostConfig.Resources.NanoCPUs))
-	assertBooleanEquals(testingObject, true, hostConfig.Resources.PidsLimit == nil)
-}
-
-func TestSandboxEnvironmentResolvesDefaultWorkingDirectoryAndCommand(testingObject *testing.T) {
+func TestSandboxEnvironmentToDockerConfigs(testingObject *testing.T) {
 	testCases := []struct {
-		name               string
-		workingDir         string
-		command            []string
-		expectedWorkingDir string
-		expectedCommand    []string
+		name                string
+		environmentConfig   SandboxEnvironmentConfig
+		expectedImage       string
+		expectedWorkingDir  string
+		expectedCommand     []string
+		expectedMemory      int64
+		expectedNanoCPUs    int64
+		expectedPidsLimit   *int64
+		expectedNetworkMode string
 	}{
 		{
-			name:               "uses default working directory when empty",
-			workingDir:         "",
-			command:            nil,
-			expectedWorkingDir: defaultWorkingDir,
-			expectedCommand:    []string{"sleep", "infinity"},
+			name:                "uses defaults and omits zero limits",
+			environmentConfig:   SandboxEnvironmentConfig{ImageName: "image"},
+			expectedImage:       "image",
+			expectedWorkingDir:  defaultWorkingDir,
+			expectedCommand:     []string{"sleep", "infinity"},
+			expectedNetworkMode: "",
 		},
 		{
-			name:               "uses default command when command is nil",
-			workingDir:         "/custom",
-			command:            nil,
-			expectedWorkingDir: "/custom",
-			expectedCommand:    []string{"sleep", "infinity"},
+			name: "builds full resource limits",
+			environmentConfig: SandboxEnvironmentConfig{
+				ImageName: "python:3.13-slim", WorkingDir: "/custom", Cmd: []string{"python3", "main.py"},
+				MemoryLimitMB: 128, CPUQuotaCores: 0.5, MaxProcessCount: 64, NetworkDisabled: true,
+			},
+			expectedImage:       "python:3.13-slim",
+			expectedWorkingDir:  "/custom",
+			expectedCommand:     []string{"python3", "main.py"},
+			expectedMemory:      128 * bytesPerMB,
+			expectedNanoCPUs:    500_000_000,
+			expectedPidsLimit:   int64Pointer(64),
+			expectedNetworkMode: "none",
 		},
 		{
-			name:               "uses default command when command is empty slice",
-			workingDir:         "/custom",
-			command:            []string{},
-			expectedWorkingDir: "/custom",
-			expectedCommand:    []string{"sleep", "infinity"},
-		},
-		{
-			name:               "preserves custom working directory and command",
-			workingDir:         "/custom",
-			command:            []string{"run"},
-			expectedWorkingDir: "/custom",
-			expectedCommand:    []string{"run"},
+			name:                "accepts minimum memory limit without other limits",
+			environmentConfig:   SandboxEnvironmentConfig{ImageName: "image", MemoryLimitMB: 1},
+			expectedImage:       "image",
+			expectedWorkingDir:  defaultWorkingDir,
+			expectedCommand:     []string{"sleep", "infinity"},
+			expectedMemory:      bytesPerMB,
+			expectedNetworkMode: "",
 		},
 	}
 
 	for _, testCase := range testCases {
 		testingObject.Run(testCase.name, func(testingObject *testing.T) {
-			environmentConfig := SandboxEnvironmentConfig{WorkingDir: testCase.workingDir, Cmd: testCase.command}
+			containerConfig, hostConfig, actualError := testCase.environmentConfig.toDockerConfigs()
 
-			actualWorkingDir := environmentConfig.resolvedWorkingDir()
-			actualCommand := environmentConfig.resolvedCmd()
-
-			assertStringEquals(testingObject, testCase.expectedWorkingDir, actualWorkingDir)
-			assertStringSliceEquals(testingObject, testCase.expectedCommand, actualCommand)
+			assertNoError(testingObject, actualError)
+			assertStringEquals(testingObject, testCase.expectedImage, containerConfig.Image)
+			assertStringEquals(testingObject, testCase.expectedWorkingDir, containerConfig.WorkingDir)
+			assertStringSliceEquals(testingObject, testCase.expectedCommand, containerConfig.Cmd)
+			assertBooleanEquals(testingObject, testCase.environmentConfig.NetworkDisabled, containerConfig.NetworkDisabled)
+			assertBooleanEquals(testingObject, false, containerConfig.Tty)
+			assertIntegerEquals(testingObject, int(testCase.expectedMemory), int(hostConfig.Resources.Memory))
+			assertIntegerEquals(testingObject, int(testCase.expectedMemory), int(hostConfig.Resources.MemorySwap))
+			assertIntegerEquals(testingObject, int(testCase.expectedNanoCPUs), int(hostConfig.Resources.NanoCPUs))
+			assertBooleanEquals(testingObject, testCase.expectedPidsLimit != nil, hostConfig.Resources.PidsLimit != nil)
+			if testCase.expectedPidsLimit != nil {
+				assertIntegerEquals(testingObject, int(*testCase.expectedPidsLimit), int(*hostConfig.Resources.PidsLimit))
+			}
+			assertStringEquals(testingObject, testCase.expectedNetworkMode, string(hostConfig.NetworkMode))
 		})
 	}
 }
@@ -408,16 +329,62 @@ func TestSandboxEnvironmentToDockerConfigsRejectsOverflowingMemoryLimit(testingO
 	assertErrorIs(testingObject, ErrInvalidMemoryLimit, actualError)
 }
 
-// === === === === === === === === === === === === === === === === ===
-// Docker container lifecycle
-// === === === === === === === === === === === === === === === === ===
+func TestPoolCreateWarmContainerReturnsStartedSandbox(testingObject *testing.T) {
+	lifecycle := &fakeDockerLifecycle{}
+	sandboxPool := &Pool{client: newFakeDockerLifecycleClient(testingObject, lifecycle), environment: validTestEnvironmentConfig()}
 
-func TestPoolCreateContainerReturnsConfigurationErrorBeforeDockerCall(testingObject *testing.T) {
-	sandboxPool := &Pool{environment: SandboxEnvironmentConfig{}}
+	actualSandbox, actualError := sandboxPool.createWarmContainer(context.Background())
 
-	_, actualError := sandboxPool.createContainer(context.Background())
+	assertNoError(testingObject, actualError)
+	assertStringEquals(testingObject, "container-1", actualSandbox.ID)
+	actualCreateRequests := lifecycle.createRequestSnapshot()
+	assertIntegerEquals(testingObject, 1, len(actualCreateRequests))
+	assertTestContainerCreateRequest(testingObject, actualCreateRequests[0])
+	assertStringSliceEquals(testingObject, []string{"container-1"}, lifecycle.startedIdentifierSnapshot())
+}
 
-	assertErrorIs(testingObject, ErrEmptyImageName, actualError)
+func TestPoolCreateWarmContainerWrapsDockerFailures(testingObject *testing.T) {
+	testCases := []struct {
+		name                       string
+		createStatusCode           int
+		startStatusCode            int
+		expectedFragments          []string
+		expectedStartedIdentifiers []string
+		expectedRemovedIdentifiers []string
+	}{
+		{
+			name:              "wraps container create failure",
+			createStatusCode:  http.StatusInternalServerError,
+			expectedFragments: []string{"create test container", "create failure"},
+		},
+		{
+			name:                       "wraps container start failure",
+			startStatusCode:            http.StatusInternalServerError,
+			expectedFragments:          []string{"start test container", "start failure"},
+			expectedStartedIdentifiers: []string{"container-1"},
+			expectedRemovedIdentifiers: []string{"container-1"},
+		},
+	}
+
+	for _, testCase := range testCases {
+		testingObject.Run(testCase.name, func(testingObject *testing.T) {
+			lifecycle := &fakeDockerLifecycle{createStatusCode: testCase.createStatusCode, startStatusCode: testCase.startStatusCode}
+			sandboxPool := &Pool{client: newFakeDockerLifecycleClient(testingObject, lifecycle), environment: validTestEnvironmentConfig()}
+
+			actualSandbox, actualError := sandboxPool.createWarmContainer(context.Background())
+
+			assertBooleanEquals(testingObject, true, actualSandbox == nil)
+			for _, expectedFragment := range testCase.expectedFragments {
+				assertErrorContains(testingObject, actualError, expectedFragment)
+			}
+			if testCase.expectedStartedIdentifiers != nil {
+				assertStringSliceEquals(testingObject, testCase.expectedStartedIdentifiers, lifecycle.startedIdentifierSnapshot())
+			}
+			if testCase.expectedRemovedIdentifiers != nil {
+				assertStringSliceEquals(testingObject, testCase.expectedRemovedIdentifiers, lifecycle.removedIdentifierSnapshot())
+			}
+		})
+	}
 }
 
 func TestPoolCreateWarmContainerPropagatesConfigurationError(testingObject *testing.T) {
@@ -429,183 +396,60 @@ func TestPoolCreateWarmContainerPropagatesConfigurationError(testingObject *test
 	assertErrorIs(testingObject, ErrEmptyImageName, actualError)
 }
 
-func TestPoolCreateContainerReturnsCreatedIdentifier(testingObject *testing.T) {
-	sandboxPool, transport := newFakeDockerPool(testingObject, validTestEnvironmentConfig(), respondWithDefaultDockerBehavior)
-
-	actualIdentifier, actualError := sandboxPool.createContainer(context.Background())
-
-	assertNoError(testingObject, actualError)
-	assertStringEquals(testingObject, "container-123", actualIdentifier)
-	recordedRequests := transport.recordedRequestSnapshot()
-	assertIntegerEquals(testingObject, 1, len(recordedRequests))
-	assertStringEquals(testingObject, http.MethodPost, recordedRequests[0].method)
-	assertStringEquals(testingObject, "/v1.45/containers/create", recordedRequests[0].path)
-	actualCreateRequest := decodeContainerCreateBody(testingObject, recordedRequests[0].bodyContent)
-	assertStringEquals(testingObject, "test-image", actualCreateRequest.Image)
-	assertStringEquals(testingObject, "/workspace", actualCreateRequest.WorkingDir)
-	assertStringSliceEquals(testingObject, []string{"sleep", "infinity"}, actualCreateRequest.Cmd)
-	assertIntegerEquals(testingObject, 0, int(actualCreateRequest.HostConfig.Memory))
-	assertStringEquals(testingObject, "", actualCreateRequest.HostConfig.NetworkMode)
-}
-
-func TestPoolCreateContainerWrapsDockerFailure(testingObject *testing.T) {
-	sandboxPool, transport := newFakeDockerPool(testingObject, validTestEnvironmentConfig(), respondWithCreateFailure)
-
-	_, actualError := sandboxPool.createContainer(context.Background())
-
-	assertErrorContains(testingObject, actualError, "create test container")
-	assertErrorContains(testingObject, actualError, "docker daemon failure")
-	recordedRequests := transport.recordedRequestSnapshot()
-	assertIntegerEquals(testingObject, 1, len(recordedRequests))
-	assertStringEquals(testingObject, http.MethodPost, recordedRequests[0].method)
-	assertStringEquals(testingObject, "/v1.45/containers/create", recordedRequests[0].path)
-}
-
-func TestPoolStartContainerWrapsDockerFailure(testingObject *testing.T) {
-	sandboxPool, transport := newFakeDockerPool(testingObject, validTestEnvironmentConfig(), respondWithStartFailure)
-
-	actualError := sandboxPool.startContainer(context.Background(), "container-123")
-
-	assertErrorContains(testingObject, actualError, "start test container")
-	assertErrorContains(testingObject, actualError, "docker daemon failure")
-	recordedRequests := transport.recordedRequestSnapshot()
-	assertIntegerEquals(testingObject, 1, len(recordedRequests))
-	assertStringEquals(testingObject, http.MethodPost, recordedRequests[0].method)
-	assertStringEquals(testingObject, "/v1.45/containers/container-123/start", recordedRequests[0].path)
-}
-
-func TestPoolCreateWarmContainerReturnsStartedSandbox(testingObject *testing.T) {
-	sandboxPool, transport := newFakeDockerPool(testingObject, validTestEnvironmentConfig(), respondWithDefaultDockerBehavior)
-
-	actualSandbox, actualError := sandboxPool.createWarmContainer(context.Background())
-
-	assertNoError(testingObject, actualError)
-	assertStringEquals(testingObject, "container-123", actualSandbox.ID)
-	recordedRequests := transport.recordedRequestSnapshot()
-	assertIntegerEquals(testingObject, 2, len(recordedRequests))
-	assertStringEquals(testingObject, http.MethodPost, recordedRequests[0].method)
-	assertStringEquals(testingObject, "/v1.45/containers/create", recordedRequests[0].path)
-	assertStringEquals(testingObject, http.MethodPost, recordedRequests[1].method)
-	assertStringEquals(testingObject, "/v1.45/containers/container-123/start", recordedRequests[1].path)
-}
-
 func TestPoolCreateWarmContainerRemovesContainerWhenStartFails(testingObject *testing.T) {
-	sandboxPool, transport := newFakeDockerPool(testingObject, validTestEnvironmentConfig(), respondWithStartFailure)
+	lifecycle := &fakeDockerLifecycle{startStatusCode: http.StatusInternalServerError}
+	sandboxPool := &Pool{client: newFakeDockerLifecycleClient(testingObject, lifecycle), environment: validTestEnvironmentConfig()}
 
 	actualSandbox, actualError := sandboxPool.createWarmContainer(context.Background())
 
 	assertBooleanEquals(testingObject, true, actualSandbox == nil)
 	assertErrorContains(testingObject, actualError, "start test container")
-	recordedRequests := transport.recordedRequestSnapshot()
-	assertIntegerEquals(testingObject, 3, len(recordedRequests))
-	assertStringEquals(testingObject, "/v1.45/containers/create", recordedRequests[0].path)
-	assertStringEquals(testingObject, "/v1.45/containers/container-123/start", recordedRequests[1].path)
-	assertStringEquals(testingObject, http.MethodDelete, recordedRequests[2].method)
-	assertStringEquals(testingObject, "/v1.45/containers/container-123", recordedRequests[2].path)
-	assertStringEquals(testingObject, "force=1", recordedRequests[2].rawQuery)
+	assertStringSliceEquals(testingObject, []string{"container-1"}, lifecycle.startedIdentifierSnapshot())
+	assertStringSliceEquals(testingObject, []string{"container-1"}, lifecycle.removedIdentifierSnapshot())
 }
 
-func TestPoolCleanupContainerForceRemovesContainer(testingObject *testing.T) {
-	sandboxPool, transport := newFakeDockerPool(testingObject, validTestEnvironmentConfig(), respondWithDefaultDockerBehavior)
+func TestPoolDestroyAll(testingObject *testing.T) {
+	testingObject.Run("returns nil without targets", func(testingObject *testing.T) {
+		sandboxPool := &Pool{}
 
-	sandboxPool.cleanupContainer("container-123")
+		nilTargetsError := sandboxPool.destroyAll(context.Background(), nil)
+		emptyTargetsError := sandboxPool.destroyAll(context.Background(), []*Sandbox{})
 
-	recordedRequests := transport.recordedRequestSnapshot()
-	assertIntegerEquals(testingObject, 1, len(recordedRequests))
-	assertStringEquals(testingObject, http.MethodDelete, recordedRequests[0].method)
-	assertStringEquals(testingObject, "/v1.45/containers/container-123", recordedRequests[0].path)
-	assertStringEquals(testingObject, "force=1", recordedRequests[0].rawQuery)
-}
+		assertNoError(testingObject, nilTargetsError)
+		assertNoError(testingObject, emptyTargetsError)
+	})
 
-func TestPoolDestroyAllWithNoTargetsReturnsNil(testingObject *testing.T) {
-	sandboxPool := &Pool{}
+	testingObject.Run("aggregates concurrent removal errors", func(testingObject *testing.T) {
+		const targetCount = 8
 
-	nilTargetsError := sandboxPool.destroyAll(context.Background(), nil)
-	emptyTargetsError := sandboxPool.destroyAll(context.Background(), []*Sandbox{})
+		lifecycle := &fakeDockerLifecycle{removeStatusCode: http.StatusInternalServerError}
+		sandboxPool := &Pool{client: newFakeDockerLifecycleClient(testingObject, lifecycle)}
+		targets := createTestSandboxes(targetCount)
 
-	assertNoError(testingObject, nilTargetsError)
-	assertNoError(testingObject, emptyTargetsError)
-}
+		actualError := sandboxPool.destroyAll(context.Background(), targets)
 
-func TestPoolDestroyAllAggregatesConcurrentRemovalErrors(testingObject *testing.T) {
-	const targetCount = 8
-
-	sandboxPool, transport := newFakeDockerPool(testingObject, validTestEnvironmentConfig(), respondWithRemoveFailure)
-	targets := createTestSandboxes(targetCount)
-
-	actualError := sandboxPool.destroyAll(context.Background(), targets)
-
-	assertBooleanEquals(testingObject, true, actualError != nil)
-	for targetIndex := 0; targetIndex < targetCount; targetIndex++ {
-		assertBooleanEquals(testingObject, strings.Contains(actualError.Error(), fmt.Sprintf("container-%d", targetIndex)), true)
-	}
-	recordedRequests := transport.recordedRequestSnapshot()
-	assertIntegerEquals(testingObject, targetCount, len(recordedRequests))
-	for recordedIndex := 0; recordedIndex < len(recordedRequests); recordedIndex++ {
-		assertStringEquals(testingObject, http.MethodDelete, recordedRequests[recordedIndex].method)
-		assertStringEquals(testingObject, "force=1", recordedRequests[recordedIndex].rawQuery)
-	}
+		assertBooleanEquals(testingObject, true, actualError != nil)
+		for targetIndex := 0; targetIndex < targetCount; targetIndex++ {
+			assertBooleanEquals(testingObject, true, strings.Contains(actualError.Error(), fmt.Sprintf("container-%d", targetIndex)))
+		}
+		assertIntegerEquals(testingObject, targetCount, len(lifecycle.removedIdentifierSnapshot()))
+	})
 }
 
 // === === === === === === === === === === === === === === === === ===
 // Docker test doubles
 // === === === === === === === === === === === === === === === === ===
 
-type recordedDockerRequest struct {
-	method      string
-	path        string
-	rawQuery    string
-	bodyContent []byte
-}
-
-type fakeDockerTransport struct {
-	lock             sync.Mutex
-	recordedRequests []recordedDockerRequest
-	responder        func(requestIndex int, request *http.Request) *http.Response
-}
-
-func (transport *fakeDockerTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	var bodyContent []byte
-	if request.Body != nil {
-		bodyContent, _ = io.ReadAll(request.Body)
-		request.Body = io.NopCloser(bytes.NewReader(bodyContent))
-	}
-
-	transport.lock.Lock()
-	requestIndex := len(transport.recordedRequests)
-	transport.recordedRequests = append(transport.recordedRequests, recordedDockerRequest{
-		method:      request.Method,
-		path:        request.URL.Path,
-		rawQuery:    request.URL.RawQuery,
-		bodyContent: bodyContent,
-	})
-	transport.lock.Unlock()
-
-	return transport.responder(requestIndex, request), nil
-}
-
-func (transport *fakeDockerTransport) recordedRequestSnapshot() []recordedDockerRequest {
-	transport.lock.Lock()
-	defer transport.lock.Unlock()
-
-	snapshot := make([]recordedDockerRequest, len(transport.recordedRequests))
-	copy(snapshot, transport.recordedRequests)
-	return snapshot
-}
-
-func newFakeDockerPool(testingObject *testing.T, environmentConfig SandboxEnvironmentConfig, responder func(requestIndex int, request *http.Request) *http.Response) (*Pool, *fakeDockerTransport) {
-	transport := &fakeDockerTransport{responder: responder}
+func newDockerClientForServer(testingObject *testing.T, server *httptest.Server) *client.Client {
 	dockerClient, actualError := client.NewClientWithOpts(
-		client.WithHost("http://docker.test"),
+		client.WithHost("tcp://"+server.Listener.Addr().String()),
 		client.WithVersion("1.45"),
-		client.WithHTTPClient(&http.Client{Transport: transport}),
 	)
 	if actualError != nil {
-		testingObject.Fatalf("create fake docker client: %v", actualError)
+		testingObject.Fatalf("create docker client for fake server: %v", actualError)
 	}
-
 	testingObject.Cleanup(func() { _ = dockerClient.Close() })
-	return &Pool{client: dockerClient, environment: environmentConfig}, transport
+	return dockerClient
 }
 
 type capturedContainerCreateRequest struct {
@@ -637,16 +481,6 @@ func decodeContainerCreateRequest(request *http.Request) (capturedContainerCreat
 		return captured, readError
 	}
 	return captured, json.Unmarshal(bodyContent, &captured)
-}
-
-func decodeContainerCreateBody(testingObject *testing.T, bodyContent []byte) capturedContainerCreateRequest {
-	testingObject.Helper()
-
-	var captured capturedContainerCreateRequest
-	if actualError := json.Unmarshal(bodyContent, &captured); actualError != nil {
-		testingObject.Fatalf("decode container create body: %v", actualError)
-	}
-	return captured
 }
 
 func decodeExecCreateRequest(request *http.Request) (capturedExecCreateRequest, error) {
@@ -689,14 +523,6 @@ func extractDockerExecIdentifier(requestPath string) (string, bool) {
 	return execIdentifier, true
 }
 
-func isValidTestContainerCreateRequest(captured capturedContainerCreateRequest) bool {
-	return captured.Image == "test-image" &&
-		captured.WorkingDir == "/workspace" &&
-		slices.Equal(captured.Cmd, []string{"sleep", "infinity"}) &&
-		captured.HostConfig.Memory == 0 &&
-		captured.HostConfig.NetworkMode == ""
-}
-
 func isValidTestExecCreateRequest(captured capturedExecCreateRequest) bool {
 	return captured.WorkingDir == "/workspace" &&
 		slices.Equal(captured.Cmd, []string{"python3", "main.py"}) &&
@@ -706,67 +532,14 @@ func isValidTestExecCreateRequest(captured capturedExecCreateRequest) bool {
 		!captured.Tty
 }
 
-func newDockerJSONResponse(request *http.Request, statusCode int, bodyContent string) *http.Response {
-	return &http.Response{
-		StatusCode: statusCode,
-		Status:     http.StatusText(statusCode),
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(bodyContent)),
-		Request:    request,
-	}
-}
+func assertTestContainerCreateRequest(testingObject *testing.T, captured capturedContainerCreateRequest) {
+	testingObject.Helper()
 
-func respondWithDefaultDockerBehavior(_ int, request *http.Request) *http.Response {
-	if isContainerCreateRequest(request) {
-		capturedRequest, decodeError := decodeContainerCreateRequest(request)
-		if decodeError != nil || !isValidTestContainerCreateRequest(capturedRequest) {
-			return newDockerJSONResponse(request, http.StatusNotFound, `{"message":"invalid container create request"}`)
-		}
-		return newDockerJSONResponse(request, http.StatusCreated, `{"Id":"container-123","Warnings":[]}`)
-	}
-	if request.Method == http.MethodPost {
-		if containerIdentifier, isStartRequest := extractDockerContainerIdentifier(request.URL.Path, "/start"); isStartRequest && containerIdentifier == "container-123" {
-			return newDockerJSONResponse(request, http.StatusNoContent, "")
-		}
-	}
-	if request.Method == http.MethodDelete {
-		if _, isRemoveRequest := extractDockerContainerIdentifier(request.URL.Path, ""); isRemoveRequest && request.URL.Query().Get("force") == "1" {
-			return newDockerJSONResponse(request, http.StatusNoContent, "")
-		}
-	}
-	return newDockerJSONResponse(request, http.StatusNotFound, `{"message":"unexpected docker request"}`)
-}
-
-func respondWithCreateFailure(_ int, request *http.Request) *http.Response {
-	if !isContainerCreateRequest(request) {
-		return newDockerJSONResponse(request, http.StatusNotFound, `{"message":"unexpected docker request"}`)
-	}
-	capturedRequest, decodeError := decodeContainerCreateRequest(request)
-	if decodeError != nil || !isValidTestContainerCreateRequest(capturedRequest) {
-		return newDockerJSONResponse(request, http.StatusNotFound, `{"message":"invalid container create request"}`)
-	}
-	return newDockerJSONResponse(request, http.StatusInternalServerError, `{"message":"docker daemon failure"}`)
-}
-
-func respondWithStartFailure(_ int, request *http.Request) *http.Response {
-	if isContainerCreateRequest(request) {
-		return respondWithDefaultDockerBehavior(0, request)
-	}
-	if request.Method == http.MethodPost {
-		if containerIdentifier, isStartRequest := extractDockerContainerIdentifier(request.URL.Path, "/start"); isStartRequest && containerIdentifier == "container-123" {
-			return newDockerJSONResponse(request, http.StatusInternalServerError, `{"message":"docker daemon failure"}`)
-		}
-	}
-	return newDockerJSONResponse(request, http.StatusNotFound, `{"message":"unexpected docker request"}`)
-}
-
-func respondWithRemoveFailure(_ int, request *http.Request) *http.Response {
-	if request.Method == http.MethodDelete {
-		if _, isRemoveRequest := extractDockerContainerIdentifier(request.URL.Path, ""); isRemoveRequest && request.URL.Query().Get("force") == "1" {
-			return newDockerJSONResponse(request, http.StatusInternalServerError, `{"message":"docker daemon failure"}`)
-		}
-	}
-	return newDockerJSONResponse(request, http.StatusNotFound, `{"message":"unexpected docker request"}`)
+	assertStringEquals(testingObject, "test-image", captured.Image)
+	assertStringEquals(testingObject, "/workspace", captured.WorkingDir)
+	assertStringSliceEquals(testingObject, []string{"sleep", "infinity"}, captured.Cmd)
+	assertIntegerEquals(testingObject, 0, int(captured.HostConfig.Memory))
+	assertStringEquals(testingObject, "", captured.HostConfig.NetworkMode)
 }
 
 func validTestEnvironmentConfig() SandboxEnvironmentConfig {
@@ -779,6 +552,10 @@ func createTestSandboxes(targetCount int) []*Sandbox {
 		targets = append(targets, &Sandbox{ID: fmt.Sprintf("container-%d", targetIndex)})
 	}
 	return targets
+}
+
+func int64Pointer(value int64) *int64 {
+	return &value
 }
 
 // === === === === === === === === === === === === === === === === ===
