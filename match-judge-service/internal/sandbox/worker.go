@@ -21,7 +21,7 @@ func validatePoolConfig(dockerClient *client.Client, environment SandboxEnvironm
 	if dockerClient == nil {
 		return errors.New("docker client cannot be nil")
 	}
-	if size < 0 {
+	if size <= 0 {
 		return fmt.Errorf("%w: got %d", ErrInvalidPoolSize, size)
 	}
 	if err := environment.validate(); err != nil {
