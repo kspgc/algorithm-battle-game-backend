@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/docker/docker/api/types/container"
@@ -50,12 +51,11 @@ func (config SandboxEnvironmentConfig) toDockerConfigs() (*container.Config, *co
 	return config.buildContainerConfig(), config.buildHostConfig(), nil
 }
 
-// FIX: validate 未檢查 MemoryLimitMB*bytesPerMB 的 int64 溢位，超大洋值會產生負的 Memory/MemorySwap；應在乘法前檢查 MemoryLimitMB > math.MaxInt64/bytesPerMB 並回傳 ErrInvalidMemoryLimit。
 func (config SandboxEnvironmentConfig) validate() error {
 	if strings.TrimSpace(config.ImageName) == "" {
 		return ErrEmptyImageName
 	}
-	if config.MemoryLimitMB < 0 {
+	if config.MemoryLimitMB < 0 || config.MemoryLimitMB > math.MaxInt64/bytesPerMB {
 		return fmt.Errorf("%w: got %d", ErrInvalidMemoryLimit, config.MemoryLimitMB)
 	}
 	if config.CPUQuotaCores < 0 {
