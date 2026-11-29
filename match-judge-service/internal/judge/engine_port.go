@@ -20,25 +20,27 @@ type PlayerInput struct {
 }
 
 type TurnExecutionResult struct {
-	NextPlayerOnePayload string
-	NextPlayerTwoPayload string
-	ReplayFrame          json.RawMessage
-	IsGameOver           bool
-	Winner               PlayerSide
-	TerminationReason    string
+	NextFirstMoverPayload  string
+	NextSecondMoverPayload string
+	ReplayFrame            json.RawMessage
+	IsGameOver             bool
+	Winner                 PlayerSide
+	FirstMoverScore        int
+	SecondMoverScore       int
+	TerminationReason      string
 }
 
 type GameEngine interface {
 	InitializeMatch(ctx context.Context, seed int64) (
-		playerOneInitialPayload string,
-		playerTwoInitialPayload string,
+		firstMoverInitialPayload string,
+		secondMoverInitialPayload string,
 		initialReplayFrame json.RawMessage,
 		err error,
 	)
 
 	ExecuteTurn(
 		ctx context.Context,
-		playerOneInput PlayerInput,
-		playerTwoInput PlayerInput,
+		firstMoverInput PlayerInput,
+		secondMoverInput PlayerInput,
 	) (TurnExecutionResult, error)
 }
