@@ -33,6 +33,12 @@ func (judge *Judge) RunMatch(ctx context.Context, request MatchRequest) (MatchRe
 		return MatchReport{}, acquireError
 	}
 	defer judge.releaseSandboxPair(playerOneSandbox, playerTwoSandbox)
+
+	playerOneSession, playerTwoSession, startError := judge.startBotSessionPair(ctx, playerOneSandbox, playerOneSandbox, request)
+	if startError != nil {
+		return MatchReport{}, startError
+	}
+	defer judge.closeBotSessionPair(playerOneSession, playerTwoSession)
 }
 
 // ==============
@@ -57,4 +63,28 @@ func (judge *Judge) acquireSandboxPair(ctx context.Context) (SandboxRunner, Sand
 func (judge *Judge) releaseSandboxPair(firstSandbox SandboxRunner, secondSandbox SandboxRunner) {
 	judge.sandboxPool.Release(firstSandbox)
 	judge.sandboxPool.Release(secondSandbox)
+}
+
+func (judge *Judge) startBotSessionPair(
+	ctx context.Context,
+	firstSandbox SandboxRunner, secondSandbox SandboxRunner,
+	request MatchRequest,
+) (BotSession, BotSession, error) {
+	firstSession, err := firstSandbox.StartProcess(ctx, request.PlayerOneCode)
+	if err != nil {
+		return nil, nil, fmt.Errorf("start player one bot: %w", err)
+	}
+
+	secondSession, err := secondSandbox.StartProcess(ctx, request.PlayerTwoCode)
+	if err != nil {
+		firstSession.Close()
+		return nil, nil, fmt.Errorf("start player two bot: %w", err)
+	}
+
+	return firstSession, secondSession, nil
+}
+
+func (judge *Judge) closeBotSessionPair(firstSession BotSession, secondSession BotSession) {
+	firstSession.Close()
+	secondSession.Close()
 }
