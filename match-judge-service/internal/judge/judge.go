@@ -19,4 +19,3 @@ type BotSession interface {
 	Stderr() string
 	Close()
 }
-
