@@ -15,6 +15,7 @@ type Pool struct {
 
 	activeLock sync.Mutex
 	active     map[*Sandbox]struct{}
+	inUse      map[*Sandbox]struct{}
 	closed     bool
 }
 
@@ -51,6 +52,9 @@ func (pool *Pool) Acquire(ctx context.Context) (*Sandbox, error) {
 		if !ok || sandbox == nil {
 			return nil, ErrPoolClosed
 		}
+		if !pool.markAsInUse(sandbox) {
+			return nil, ErrPoolClosed
+		}
 		return sandbox, nil
 	}
 }
@@ -61,6 +65,9 @@ func (pool *Pool) Release(sandbox *Sandbox) {
 	}
 
 	if !pool.unregister(sandbox) {
+		if pool.isClosed() {
+			go pool.destroyAll(context.Background(), []*Sandbox{sandbox})
+		}
 		return
 	}
 
