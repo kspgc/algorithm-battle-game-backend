@@ -329,6 +329,24 @@ func TestPoolDoubleReleaseDoesNotReplaceTwice(testingObject *testing.T) {
 }
 
 // === === === === === === === === === === === === === === === === ===
+// State management behavior
+// === === === === === === === === === === === === === === === === ===
+
+func TestPoolRegisterAndEnqueueReturnsFalseWithoutBlockingWhenIdleIsFull(testingObject *testing.T) {
+	sandboxPool := newStateTestPool(1)
+	firstSandbox := &Sandbox{ID: "container-1"}
+	overflowSandbox := &Sandbox{ID: "container-2"}
+
+	firstRegistered := sandboxPool.registerAndEnqueue(firstSandbox)
+	overflowRegistered := sandboxPool.registerAndEnqueue(overflowSandbox)
+
+	assertBooleanEquals(testingObject, true, firstRegistered)
+	assertBooleanEquals(testingObject, false, overflowRegistered)
+	assertIntegerEquals(testingObject, 1, len(sandboxPool.idle))
+	assertIntegerEquals(testingObject, 1, len(sandboxPool.active))
+}
+
+// === === === === === === === === === === === === === === === === ===
 // Worker replacement behavior
 // === === === === === === === === === === === === === === === === ===
 
