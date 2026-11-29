@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/docker/docker/client"
 )
@@ -158,6 +159,46 @@ func TestSandboxStartProcessWrapsExecAttachFailure(testingObject *testing.T) {
 
 	assertBooleanEquals(testingObject, true, actualProcess == nil)
 	assertErrorContains(testingObject, actualError, "attach exec")
+	assertErrorContains(testingObject, actualError, "received 500")
+}
+
+// === === === === === === === === === === === === === === === === ===
+// Process startup success path
+// === === === === === === === === === === === === === === === === ===
+
+func TestSandboxStartProcessSucceedsAndExchangesIO(testingObject *testing.T) {
+	fakeDocker := &startProcessDockerFake{inputChannel: make(chan []byte, 1)}
+	server := newFakeDockerHTTPServer(testingObject, fakeDocker.handle)
+	sandboxSubject := newSandboxWithDockerServer(testingObject, server)
+
+	actualProcess, actualError := sandboxSubject.StartProcess(context.Background(), "player content")
+
+	assertNoError(testingObject, actualError)
+	assertBooleanEquals(testingObject, true, actualProcess != nil)
+
+	actualLine, actualLineError := actualProcess.ReadLine(context.Background())
+	assertNoError(testingObject, actualLineError)
+	assertStringEquals(testingObject, "hello", actualLine)
+
+	actualSendError := actualProcess.SendLine("ping")
+	assertNoError(testingObject, actualSendError)
+
+	actualStderr := actualProcess.Stderr()
+	_, endOfFileError := actualProcess.ReadLine(context.Background())
+	actualProcess.Close()
+	actualProcess.Close()
+
+	assertStringEquals(testingObject, "warning\n", actualStderr)
+	assertErrorIs(testingObject, io.EOF, endOfFileError)
+	assertStringEquals(testingObject, "/workspace", fakeDocker.archivePathSnapshot())
+	actualEntries := readTarEntries(testingObject, bytes.NewReader(fakeDocker.archiveContentSnapshot()))
+	assertBooleanEquals(testingObject, true, bytes.Equal([]byte("player content"), actualEntries["main.py"]))
+	actualExecRequest := fakeDocker.execCreateRequestSnapshot()
+	assertStringEquals(testingObject, "/workspace", actualExecRequest.WorkingDir)
+	assertStringSliceEquals(testingObject, []string{"python3", "main.py"}, actualExecRequest.Cmd)
+	assertBooleanEquals(testingObject, true, actualExecRequest.AttachStdin)
+	assertBooleanEquals(testingObject, false, actualExecRequest.Tty)
+	assertReceivedProcessInput(testingObject, fakeDocker.inputChannel, "ping\n")
 }
 
 // === === === === === === === === === === === === === === === === ===
@@ -202,7 +243,7 @@ func TestSandboxDemultiplexOutputStreamsTruncatesStderrAtLimit(testingObject *te
 
 	assertNoError(testingObject, actualError)
 	assertStringEquals(testingObject, "", string(actualStdout))
-	assertIntegerEquals(testingObject, maxStderrBytes, len(stderrBuffer.String()))
+	assertStringEquals(testingObject, strings.Repeat("e", maxStderrBytes), stderrBuffer.String())
 }
 
 // === === === === === === === === === === === === === === === === ===
@@ -313,22 +354,39 @@ func TestPoolCloseAndDrainOnEmptyPoolReturnsNoTargets(testingObject *testing.T) 
 }
 
 func TestPoolStateTransitionsAreSafeUnderConcurrentAccess(testingObject *testing.T) {
-	const participantCount = 128
+	const (
+		participantCount   = 128
+		closerCount        = 8
+		sharedSandboxCount = 8
+	)
 
+	sharedSandboxes := make([]*Sandbox, 0, sharedSandboxCount)
 	sandboxPool := newStateTestPool(participantCount)
-	waitGroup := &sync.WaitGroup{}
-	for participantIndex := 0; participantIndex < participantCount; participantIndex++ {
-		sandbox := &Sandbox{ID: fmt.Sprintf("container-%d", participantIndex)}
-		waitGroup.Add(1)
-		go registerAndUnregisterSandbox(waitGroup, sandboxPool, sandbox)
+	for sharedIndex := 0; sharedIndex < sharedSandboxCount; sharedIndex++ {
+		sharedSandbox := &Sandbox{ID: fmt.Sprintf("container-%d", sharedIndex)}
+		sharedSandboxes = append(sharedSandboxes, sharedSandbox)
+		sandboxPool.register(sharedSandbox)
 	}
 
+	startSignal := make(chan struct{})
+	waitGroup := &sync.WaitGroup{}
+	for participantIndex := 0; participantIndex < participantCount; participantIndex++ {
+		waitGroup.Add(1)
+		go registerAndUnregisterSharedSandboxes(waitGroup, startSignal, sandboxPool, sharedSandboxes, participantIndex)
+	}
+	for closerIndex := 0; closerIndex < closerCount; closerIndex++ {
+		waitGroup.Add(1)
+		go closeAndDrainStateTestPool(waitGroup, startSignal, sandboxPool)
+	}
+
+	close(startSignal)
 	waitGroup.Wait()
 	actualTargets, wasClosed := sandboxPool.closeAndDrain()
 
-	assertBooleanEquals(testingObject, true, wasClosed)
+	assertBooleanEquals(testingObject, false, wasClosed)
 	assertIntegerEquals(testingObject, 0, len(actualTargets))
 	assertBooleanEquals(testingObject, true, sandboxPool.isClosed())
+	assertIntegerEquals(testingObject, 0, len(activeSandboxSnapshot(sandboxPool)))
 }
 
 // === === === === === === === === === === === === === === === === ===
@@ -430,7 +488,7 @@ type archiveRequestCapture struct {
 }
 
 func (capture *archiveRequestCapture) handle(responseWriter http.ResponseWriter, request *http.Request) {
-	if !isArchiveUpload(request) {
+	if !isExpectedArchiveUpload(request) {
 		respondWithDockerHTTPError(responseWriter, http.StatusNotFound, "unexpected request")
 		return
 	}
@@ -497,46 +555,170 @@ func respondWithDockerHTTPError(responseWriter http.ResponseWriter, statusCode i
 	_, _ = fmt.Fprintf(responseWriter, `{"message":%q}`, message)
 }
 
-func respondWithInjectFailure(responseWriter http.ResponseWriter, request *http.Request) {
-	respondWithDockerHTTPError(responseWriter, http.StatusInternalServerError, "archive copy failed")
+type startProcessDockerFake struct {
+	lock              sync.Mutex
+	archivePath       string
+	archiveContent    []byte
+	execCreateRequest capturedExecCreateRequest
+	inputChannel      chan []byte
 }
 
-func respondWithExecCreateFailure(responseWriter http.ResponseWriter, request *http.Request) {
-	if isArchiveUpload(request) {
-		responseWriter.WriteHeader(http.StatusOK)
+func (fakeDocker *startProcessDockerFake) handle(responseWriter http.ResponseWriter, request *http.Request) {
+	if isExpectedArchiveUpload(request) {
+		fakeDocker.handleArchiveUpload(responseWriter, request)
 		return
 	}
-	if isExecCreateRequest(request) {
-		respondWithDockerHTTPError(responseWriter, http.StatusInternalServerError, "exec create failed")
+	if isExpectedExecCreateRequest(request) {
+		fakeDocker.handleExecCreate(responseWriter, request)
+		return
+	}
+	if isExpectedExecAttachRequest(request) {
+		fakeDocker.handleExecAttach(responseWriter, request)
 		return
 	}
 	respondWithDockerHTTPError(responseWriter, http.StatusNotFound, "unexpected request")
 }
 
+func (fakeDocker *startProcessDockerFake) handleArchiveUpload(responseWriter http.ResponseWriter, request *http.Request) {
+	archiveContent, readError := io.ReadAll(request.Body)
+	if readError != nil {
+		respondWithDockerHTTPError(responseWriter, http.StatusInternalServerError, "read archive failed")
+		return
+	}
+
+	fakeDocker.lock.Lock()
+	fakeDocker.archivePath = request.URL.Query().Get("path")
+	fakeDocker.archiveContent = archiveContent
+	fakeDocker.lock.Unlock()
+	responseWriter.WriteHeader(http.StatusOK)
+}
+
+func (fakeDocker *startProcessDockerFake) handleExecCreate(responseWriter http.ResponseWriter, request *http.Request) {
+	capturedRequest, decodeError := decodeExecCreateRequest(request)
+	if decodeError != nil || !isValidTestExecCreateRequest(capturedRequest) {
+		respondWithDockerHTTPError(responseWriter, http.StatusNotFound, "invalid exec create request")
+		return
+	}
+
+	fakeDocker.lock.Lock()
+	fakeDocker.execCreateRequest = capturedRequest
+	fakeDocker.lock.Unlock()
+	responseWriter.Header().Set("Content-Type", "application/json")
+	responseWriter.WriteHeader(http.StatusOK)
+	_, _ = responseWriter.Write([]byte(`{"Id":"exec-123"}`))
+}
+
+func (fakeDocker *startProcessDockerFake) handleExecAttach(responseWriter http.ResponseWriter, request *http.Request) {
+	hijacker, canHijack := responseWriter.(http.Hijacker)
+	if !canHijack {
+		respondWithDockerHTTPError(responseWriter, http.StatusInternalServerError, "hijack unsupported")
+		return
+	}
+
+	_, _ = io.Copy(io.Discard, request.Body)
+	connection, bufferedReadWriter, hijackError := hijacker.Hijack()
+	if hijackError != nil {
+		return
+	}
+	defer connection.Close()
+
+	_, _ = bufferedReadWriter.WriteString("HTTP/1.1 101 Switching Protocols\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+	streamContent := buildDockerMultiplexedStream([]dockerStreamFrame{
+		{streamType: 2, payload: []byte("warning\n")},
+		{streamType: 1, payload: []byte("hello\n")},
+	})
+	_, _ = bufferedReadWriter.Write(streamContent)
+	_ = bufferedReadWriter.Flush()
+
+	receivedInput, _ := bufferedReadWriter.ReadString('\n')
+	fakeDocker.lock.Lock()
+	fakeDocker.inputChannel <- []byte(receivedInput)
+	fakeDocker.lock.Unlock()
+}
+
+func (fakeDocker *startProcessDockerFake) archivePathSnapshot() string {
+	fakeDocker.lock.Lock()
+	defer fakeDocker.lock.Unlock()
+
+	return fakeDocker.archivePath
+}
+
+func (fakeDocker *startProcessDockerFake) archiveContentSnapshot() []byte {
+	fakeDocker.lock.Lock()
+	defer fakeDocker.lock.Unlock()
+
+	snapshot := make([]byte, len(fakeDocker.archiveContent))
+	copy(snapshot, fakeDocker.archiveContent)
+	return snapshot
+}
+
+func (fakeDocker *startProcessDockerFake) execCreateRequestSnapshot() capturedExecCreateRequest {
+	fakeDocker.lock.Lock()
+	defer fakeDocker.lock.Unlock()
+
+	return fakeDocker.execCreateRequest
+}
+
+func respondWithInjectFailure(responseWriter http.ResponseWriter, request *http.Request) {
+	if !isExpectedArchiveUpload(request) {
+		respondWithDockerHTTPError(responseWriter, http.StatusNotFound, "unexpected request")
+		return
+	}
+	respondWithDockerHTTPError(responseWriter, http.StatusInternalServerError, "archive copy failed")
+}
+
+func respondWithExecCreateFailure(responseWriter http.ResponseWriter, request *http.Request) {
+	if isExpectedArchiveUpload(request) {
+		responseWriter.WriteHeader(http.StatusOK)
+		return
+	}
+	if isExpectedExecCreateRequest(request) {
+		capturedRequest, decodeError := decodeExecCreateRequest(request)
+		if decodeError == nil && isValidTestExecCreateRequest(capturedRequest) {
+			respondWithDockerHTTPError(responseWriter, http.StatusInternalServerError, "exec create failed")
+			return
+		}
+	}
+	respondWithDockerHTTPError(responseWriter, http.StatusNotFound, "unexpected request")
+}
+
 func respondWithExecAttachFailure(responseWriter http.ResponseWriter, request *http.Request) {
-	if isArchiveUpload(request) {
+	if isExpectedArchiveUpload(request) {
 		responseWriter.WriteHeader(http.StatusOK)
 		return
 	}
-	if isExecCreateRequest(request) {
-		responseWriter.Header().Set("Content-Type", "application/json")
-		responseWriter.WriteHeader(http.StatusOK)
-		_, _ = responseWriter.Write([]byte(`{"Id":"exec-123"}`))
-		return
+	if isExpectedExecCreateRequest(request) {
+		capturedRequest, decodeError := decodeExecCreateRequest(request)
+		if decodeError == nil && isValidTestExecCreateRequest(capturedRequest) {
+			responseWriter.Header().Set("Content-Type", "application/json")
+			responseWriter.WriteHeader(http.StatusOK)
+			_, _ = responseWriter.Write([]byte(`{"Id":"exec-123"}`))
+			return
+		}
 	}
-	if strings.HasSuffix(request.URL.Path, "/start") {
+	if isExpectedExecAttachRequest(request) {
 		respondWithDockerHTTPError(responseWriter, http.StatusInternalServerError, "exec attach failed")
 		return
 	}
 	respondWithDockerHTTPError(responseWriter, http.StatusNotFound, "unexpected request")
 }
 
-func isArchiveUpload(request *http.Request) bool {
-	return request.Method == http.MethodPut && strings.Contains(request.URL.Path, "/archive")
+func isExpectedArchiveUpload(request *http.Request) bool {
+	return request.Method == http.MethodPut &&
+		request.URL.Path == "/v1.45/containers/container-123/archive" &&
+		request.URL.Query().Get("path") == "/workspace"
 }
 
-func isExecCreateRequest(request *http.Request) bool {
-	return request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/exec")
+func isExpectedExecCreateRequest(request *http.Request) bool {
+	return request.Method == http.MethodPost && request.URL.Path == "/v1.45/containers/container-123/exec"
+}
+
+func isExpectedExecAttachRequest(request *http.Request) bool {
+	if request.Method != http.MethodPost {
+		return false
+	}
+	execIdentifier, isAttachRequest := extractDockerExecIdentifier(request.URL.Path)
+	return isAttachRequest && execIdentifier == "exec-123"
 }
 
 // === === === === === === === === === === === === === === === === ===
@@ -578,9 +760,31 @@ func activeSandboxSnapshot(sandboxPool *Pool) map[*Sandbox]struct{} {
 	return snapshot
 }
 
-func registerAndUnregisterSandbox(waitGroup *sync.WaitGroup, sandboxPool *Pool, sandbox *Sandbox) {
+func registerAndUnregisterSharedSandboxes(waitGroup *sync.WaitGroup, startSignal <-chan struct{}, sandboxPool *Pool, sharedSandboxes []*Sandbox, participantIndex int) {
 	defer waitGroup.Done()
+	<-startSignal
 
-	sandboxPool.register(sandbox)
-	sandboxPool.unregister(sandbox)
+	for iteration := 0; iteration < 20; iteration++ {
+		sharedSandbox := sharedSandboxes[(participantIndex+iteration)%len(sharedSandboxes)]
+		sandboxPool.register(sharedSandbox)
+		sandboxPool.unregister(sharedSandbox)
+	}
+}
+
+func closeAndDrainStateTestPool(waitGroup *sync.WaitGroup, startSignal <-chan struct{}, sandboxPool *Pool) {
+	defer waitGroup.Done()
+	<-startSignal
+
+	sandboxPool.closeAndDrain()
+}
+
+func assertReceivedProcessInput(testingObject *testing.T, inputChannel <-chan []byte, expectedInput string) {
+	testingObject.Helper()
+
+	select {
+	case actualInput := <-inputChannel:
+		assertStringEquals(testingObject, expectedInput, string(actualInput))
+	case <-time.After(2 * time.Second):
+		testingObject.Fatal("timed out waiting for process input")
+	}
 }

@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"strings"
 	"sync"
 	"testing"
 )
@@ -12,42 +13,42 @@ import (
 func TestBoundedBufferWriteBoundaryBehavior(testingObject *testing.T) {
 	testCases := []struct {
 		name                  string
-		maxBytes              int
+		maximumBytes          int
 		dataToWrite           []byte
 		expectedStoredContent string
 		expectedWrittenLength int
 	}{
 		{
 			name:                  "stores nothing when capacity is zero",
-			maxBytes:              0,
+			maximumBytes:          0,
 			dataToWrite:           []byte("data"),
 			expectedStoredContent: "",
 			expectedWrittenLength: 4,
 		},
 		{
 			name:                  "accepts empty data and keeps content unchanged",
-			maxBytes:              8,
+			maximumBytes:          8,
 			dataToWrite:           []byte(""),
 			expectedStoredContent: "",
 			expectedWrittenLength: 0,
 		},
 		{
 			name:                  "stores all data when size exactly reaches capacity",
-			maxBytes:              5,
+			maximumBytes:          5,
 			dataToWrite:           []byte("hello"),
 			expectedStoredContent: "hello",
 			expectedWrittenLength: 5,
 		},
 		{
 			name:                  "truncates data when size exceeds capacity and reports original length",
-			maxBytes:              5,
+			maximumBytes:          5,
 			dataToWrite:           []byte("hello world"),
 			expectedStoredContent: "hello",
 			expectedWrittenLength: 11,
 		},
 		{
 			name:                  "stores nothing when capacity is negative",
-			maxBytes:              -1,
+			maximumBytes:          -1,
 			dataToWrite:           []byte("data"),
 			expectedStoredContent: "",
 			expectedWrittenLength: 4,
@@ -56,7 +57,7 @@ func TestBoundedBufferWriteBoundaryBehavior(testingObject *testing.T) {
 
 	for _, testCase := range testCases {
 		testingObject.Run(testCase.name, func(testingObject *testing.T) {
-			boundedBufferSubject := newBoundedBuffer(testCase.maxBytes)
+			boundedBufferSubject := newBoundedBuffer(testCase.maximumBytes)
 
 			actualWrittenLength, actualError := boundedBufferSubject.Write(testCase.dataToWrite)
 
@@ -115,20 +116,23 @@ type writeOutcome struct {
 
 func TestBoundedBufferConcurrentWrites(testingObject *testing.T) {
 	const (
-		maxBytes    = 25
-		writerCount = 32
-		writeSize   = 7
+		maximumBytes          = 25
+		writerCount           = 32
+		writeSize             = 7
+		expectedStoredContent = "abcdefgabcdefgabcdefgabcd"
 	)
 
-	boundedBufferSubject := newBoundedBuffer(maxBytes)
+	boundedBufferSubject := newBoundedBuffer(maximumBytes)
 	waitGroup := &sync.WaitGroup{}
+	startSignal := make(chan struct{})
 	writtenLengthChannel := make(chan writeOutcome, writerCount)
 
 	for writerIndex := 0; writerIndex < writerCount; writerIndex++ {
 		waitGroup.Add(1)
-		go writeSingleChunk(waitGroup, boundedBufferSubject, []byte("abcdefg"), writtenLengthChannel)
+		go writeSingleChunk(waitGroup, startSignal, boundedBufferSubject, []byte("abcdefg"), writtenLengthChannel)
 	}
 
+	close(startSignal)
 	waitGroup.Wait()
 	close(writtenLengthChannel)
 
@@ -136,63 +140,80 @@ func TestBoundedBufferConcurrentWrites(testingObject *testing.T) {
 		assertNoWriteError(testingObject, actualOutcome.writeError)
 		assertIntegerEquals(testingObject, writeSize, actualOutcome.writtenLength)
 	}
-	assertIntegerEquals(testingObject, maxBytes, len(boundedBufferSubject.String()))
+	assertStringEquals(testingObject, expectedStoredContent, boundedBufferSubject.String())
 }
 
 func TestBoundedBufferConcurrentReadsAndWrites(testingObject *testing.T) {
 	const (
-		maxBytes        = 25
+		maximumBytes    = 25
 		writerCount     = 16
 		readerCount     = 16
 		writeIterations = 100
 		readIterations  = 100
 	)
 
-	boundedBufferSubject := newBoundedBuffer(maxBytes)
+	boundedBufferSubject := newBoundedBuffer(maximumBytes)
 	waitGroup := &sync.WaitGroup{}
+	startSignal := make(chan struct{})
 	dataToWrite := []byte("abcdefg")
+	expectedStoredContent := strings.Repeat("abcdefg", maximumBytes/len(dataToWrite)+1)[:maximumBytes]
+	writtenLengthChannel := make(chan writeOutcome, writerCount*writeIterations)
 
 	for writerIndex := 0; writerIndex < writerCount; writerIndex++ {
 		waitGroup.Add(1)
-		go writeRepeatedly(waitGroup, boundedBufferSubject, dataToWrite, writeIterations)
+		go writeRepeatedly(waitGroup, startSignal, boundedBufferSubject, dataToWrite, writeIterations, writtenLengthChannel)
 	}
 
 	for readerIndex := 0; readerIndex < readerCount; readerIndex++ {
 		waitGroup.Add(1)
-		go readRepeatedly(waitGroup, testingObject, boundedBufferSubject, readIterations, maxBytes)
+		go readRepeatedly(waitGroup, startSignal, testingObject, boundedBufferSubject, readIterations, maximumBytes, expectedStoredContent)
 	}
 
+	close(startSignal)
 	waitGroup.Wait()
+	close(writtenLengthChannel)
 
-	assertIntegerEquals(testingObject, maxBytes, len(boundedBufferSubject.String()))
+	for actualOutcome := range writtenLengthChannel {
+		assertNoWriteError(testingObject, actualOutcome.writeError)
+		assertIntegerEquals(testingObject, len(dataToWrite), actualOutcome.writtenLength)
+	}
+	assertStringEquals(testingObject, expectedStoredContent, boundedBufferSubject.String())
 }
 
 // === === === === === === === === === === === === === === === === ===
 // Test helpers
 // === === === === === === === === === === === === === === === === ===
 
-func writeSingleChunk(waitGroup *sync.WaitGroup, boundedBufferSubject *boundedBuffer, dataToWrite []byte, writtenLengthChannel chan<- writeOutcome) {
+func writeSingleChunk(waitGroup *sync.WaitGroup, startSignal <-chan struct{}, boundedBufferSubject *boundedBuffer, dataToWrite []byte, writtenLengthChannel chan<- writeOutcome) {
 	defer waitGroup.Done()
+	<-startSignal
 
 	writtenLength, writeError := boundedBufferSubject.Write(dataToWrite)
 	writtenLengthChannel <- writeOutcome{writtenLength: writtenLength, writeError: writeError}
 }
 
-func writeRepeatedly(waitGroup *sync.WaitGroup, boundedBufferSubject *boundedBuffer, dataToWrite []byte, iterations int) {
+func writeRepeatedly(waitGroup *sync.WaitGroup, startSignal <-chan struct{}, boundedBufferSubject *boundedBuffer, dataToWrite []byte, iterations int, writtenLengthChannel chan<- writeOutcome) {
 	defer waitGroup.Done()
+	<-startSignal
 
 	for iteration := 0; iteration < iterations; iteration++ {
-		boundedBufferSubject.Write(dataToWrite)
+		writtenLength, writeError := boundedBufferSubject.Write(dataToWrite)
+		writtenLengthChannel <- writeOutcome{writtenLength: writtenLength, writeError: writeError}
 	}
 }
 
-func readRepeatedly(waitGroup *sync.WaitGroup, testingObject *testing.T, boundedBufferSubject *boundedBuffer, iterations int, maxBytes int) {
+func readRepeatedly(waitGroup *sync.WaitGroup, startSignal <-chan struct{}, testingObject *testing.T, boundedBufferSubject *boundedBuffer, iterations int, maximumBytes int, expectedStoredContent string) {
 	defer waitGroup.Done()
+	<-startSignal
 
 	for iteration := 0; iteration < iterations; iteration++ {
 		actualContent := boundedBufferSubject.String()
-		if len(actualContent) > maxBytes {
-			testingObject.Errorf("bounded buffer stored %d bytes which exceeds maxBytes %d", len(actualContent), maxBytes)
+		if len(actualContent) > maximumBytes {
+			testingObject.Errorf("bounded buffer stored %d bytes which exceeds maximumBytes %d", len(actualContent), maximumBytes)
+			continue
+		}
+		if actualContent != expectedStoredContent[:len(actualContent)] {
+			testingObject.Errorf("bounded buffer content %q is not the expected prefix %q", actualContent, expectedStoredContent)
 		}
 	}
 }
