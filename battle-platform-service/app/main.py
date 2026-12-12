@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.v1 import router
+from app.core.global_exception_handler import GlobalExceptionHandler
 
 
 @asynccontextmanager
@@ -20,6 +21,8 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(router)
+
+    GlobalExceptionHandler(app)
 
     return app
 
