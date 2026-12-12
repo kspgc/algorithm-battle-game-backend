@@ -1,11 +1,11 @@
 from collections.abc import Generator
 
 from loguru import logger
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine, text
 
 from app.core.config import settings
-from app.models import *
 
 engine = create_engine(
     settings.database_url,
@@ -35,10 +35,23 @@ def get_session() -> Generator[Session]:
             raise
 
 
-def create_db_and_tables():
+def create_db_and_tables() -> None:
+    import app.models  # noqa: F401  確保所有 Model 註冊進 SQLModel.metadata，並避免頂部循環依賴
+
     logger.info("Checking and creating data tables in the cloud database...")
     SQLModel.metadata.create_all(engine)
     logger.info("Data sheet check completed")
 
 
-__all__ = ["create_db_and_tables", "get_session"]
+def ping_database(db: Session) -> bool:
+    try:
+        return db.scalar(text("SELECT 1")) == 1
+    except SQLAlchemyError as e:
+        logger.warning(f"Database ping failed (SQLAlchemyError): {e}")
+        return False
+    except Exception as e:  # noqa: BLE001  Health check must catch all driver/network errors and return False
+        logger.warning(f"Database ping failed (Unexpected): {e}")
+        return False
+
+
+__all__ = ["create_db_and_tables", "get_session", "ping_database"]
