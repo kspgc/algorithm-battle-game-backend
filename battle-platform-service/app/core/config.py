@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic import Field, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# config.py -> core -> app -> battle-platform-service -> backend -> algorithm-battle-game
+SERVICE_DIR = Path(__file__).resolve().parents[2]
+ROOT_DIR = Path(__file__).resolve().parents[4]
 
 
 class Settings(BaseSettings):
@@ -10,7 +16,7 @@ class Settings(BaseSettings):
     # another config or environmental variables...
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(ROOT_DIR / ".env", SERVICE_DIR / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
