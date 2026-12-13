@@ -10,7 +10,7 @@ from app.libs.db import create_db_and_tables
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(_app: FastAPI):
     create_db_and_tables()
     yield
 
@@ -26,7 +26,7 @@ def create_app() -> FastAPI:
 
     app.include_router(router)
 
-    GlobalExceptionHandler(app)
+    _ = GlobalExceptionHandler(app)
 
     return app
 
