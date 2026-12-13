@@ -3,12 +3,12 @@
 from fastapi import APIRouter, Response, status
 
 from app.api.deps import UserServiceDep
-from app.api.security import CurrentUserDep
+from app.api.security import CurrentUserDep, AdminUserDep
 from app.libs.cookies import set_auth_cookie, clear_auth_cookie
 from app.models import User
 from app.schemas.user import (
     UserRegisterRequest, UserResponse, UserLoginRequest, TokenResponse,
-    UserChangeUsernameRequest    
+    UserChangeUsernameRequest, UserChangePasswordRequest  
 )
 
 router = APIRouter(prefix="/user", tags=["User"])
@@ -39,5 +39,20 @@ def change_username(
     current_user: CurrentUserDep,
     service: UserServiceDep
 ) -> User:
-    assert current_user.id is not None
     return service.change_username(current_user, request)
+
+@router.patch("/me/password", response_model=UserResponse)
+def change_my_password(
+    request: UserChangePasswordRequest,
+    current_user: CurrentUserDep,
+    service: UserServiceDep,
+) -> User:
+    return service.change_password(current_user, request)
+
+@router.patch("/{target_user_id}/promote", response_model=UserResponse)
+def promote_to_operator(
+    target_user_id: int,
+    admin_user: AdminUserDep,
+    service: UserServiceDep,
+) -> User:
+    return service.promote_to_operator(target_user_id, admin_user)
