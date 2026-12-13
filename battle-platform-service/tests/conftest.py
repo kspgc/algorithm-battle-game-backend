@@ -1,6 +1,10 @@
 # backend/battle-platform-service/tests/conftest.py
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
+from itertools import count
+import os
+from typing import Protocol
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
@@ -8,19 +12,40 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 from sqlmodel import Session, SQLModel
 
-import app.models  # noqa: F401
+_ = os.environ.setdefault(
+    "DATABASE_URL",
+    "postgresql+psycopg://postgres:postgres@127.0.0.1:5433/algorithm_battle",
+)
+
 from app.core.config import settings
 from app.libs.db import get_session
+from app.libs.jwt import create_access_token
 from app.main import app
+from app.models.user import Role, User
 
 TEST_DB_NAME = "battle-platform-pytest-db"
+TEST_BASE_URL = "http://localhost/api/v1"
+DEFAULT_PASSWORD = "password123"
 
-def pytest_configure(config: pytest.Config) -> None:
-    config.addinivalue_line("markers", "db: 標記需要使用真實 PostgreSQL 測試資料庫的測試")
+
+class UserFactory(Protocol):
+    def __call__(
+        self,
+        *,
+        user_name: str | None = None,
+        password: str = DEFAULT_PASSWORD,
+        role: Role = Role.USER,
+    ) -> User: ...
+
+
+TokenFactory = Callable[[User], str]
+AuthHeadersFactory = Callable[[User], dict[str, str]]
+
 
 def build_db_url(database_name: str) -> str:
     url = make_url(settings.database_url)
     return url.set(database=database_name).render_as_string(hide_password=False)
+
 
 @pytest.fixture(scope="session")
 def setup_test_database() -> Generator[str, None, None]:
@@ -29,14 +54,14 @@ def setup_test_database() -> Generator[str, None, None]:
     admin_engine = create_engine(admin_url, isolation_level="AUTOCOMMIT")
 
     with admin_engine.connect() as conn:
-        conn.execute(text(f'DROP DATABASE IF EXISTS "{TEST_DB_NAME}";'))
-        conn.execute(text(f'CREATE DATABASE "{TEST_DB_NAME}";'))
+        _ = conn.execute(text(f'DROP DATABASE IF EXISTS "{TEST_DB_NAME}";'))
+        _ = conn.execute(text(f'CREATE DATABASE "{TEST_DB_NAME}";'))
 
     test_db_url = build_db_url(TEST_DB_NAME)
     yield test_db_url
 
     with admin_engine.connect() as conn:
-        conn.execute(
+        _ = conn.execute(
             text(
                 f"""
                 SELECT pg_terminate_backend(pid)
@@ -45,8 +70,9 @@ def setup_test_database() -> Generator[str, None, None]:
                 """
             )
         )
-        conn.execute(text(f'DROP DATABASE IF EXISTS "{TEST_DB_NAME}";'))
+        _ = conn.execute(text(f'DROP DATABASE IF EXISTS "{TEST_DB_NAME}";'))
     admin_engine.dispose()
+
 
 @pytest.fixture(scope="function")
 def db_session(setup_test_database: str) -> Generator[Session, None, None]:
@@ -63,8 +89,8 @@ def db_session(setup_test_database: str) -> Generator[Session, None, None]:
     SQLModel.metadata.drop_all(engine)
     engine.dispose()
 
-@pytest.fixture(scope="function")
-def client(db_session: Session) -> Generator[TestClient, None, None]:
+
+def _install_session_override(db_session: Session) -> None:
     def _override_get_session() -> Generator[Session, None, None]:
         try:
             yield db_session
@@ -74,6 +100,92 @@ def client(db_session: Session) -> Generator[TestClient, None, None]:
             raise
 
     app.dependency_overrides[get_session] = _override_get_session
-    with TestClient(app=app, base_url="http://localhost/api/v1") as ac:
-        yield ac
-    app.dependency_overrides.clear()
+
+
+@pytest.fixture(scope="function")
+def client(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> Generator[TestClient, None, None]:
+    monkeypatch.setattr("app.main.create_db_and_tables", lambda: None)
+    _install_session_override(db_session)
+
+    try:
+        with TestClient(app=app, base_url=TEST_BASE_URL) as test_client:
+            yield test_client
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.fixture(scope="function")
+def client_allow_5xx(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> Generator[TestClient, None, None]:
+    monkeypatch.setattr("app.main.create_db_and_tables", lambda: None)
+    _install_session_override(db_session)
+
+    try:
+        with TestClient(
+            app=app,
+            base_url=TEST_BASE_URL,
+            raise_server_exceptions=False,
+        ) as test_client:
+            yield test_client
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.fixture(scope="function")
+def user_factory(db_session: Session) -> UserFactory:
+    sequence = count(1)
+
+    def _create_user(
+        *,
+        user_name: str | None = None,
+        password: str = DEFAULT_PASSWORD,
+        role: Role = Role.USER,
+    ) -> User:
+        resolved_name = user_name or f"user{next(sequence):04d}"
+        user = User.register(
+            user_name=resolved_name,
+            raw_password=password,
+            role=role,
+        )
+        db_session.add(user)
+        db_session.commit()
+        db_session.refresh(user)
+        return user
+
+    return _create_user
+
+
+@pytest.fixture(scope="function")
+def regular_user(user_factory: UserFactory) -> User:
+    return user_factory(role=Role.USER)
+
+
+@pytest.fixture(scope="function")
+def operator_user(user_factory: UserFactory) -> User:
+    return user_factory(role=Role.OPERATOR)
+
+
+@pytest.fixture(scope="function")
+def admin_user(user_factory: UserFactory) -> User:
+    return user_factory(role=Role.ADMIN)
+
+
+@pytest.fixture(scope="function")
+def token_factory() -> TokenFactory:
+    def _create_token(user: User) -> str:
+        return create_access_token(user_id=user.uid, role=user.role)
+
+    return _create_token
+
+
+@pytest.fixture(scope="function")
+def auth_headers_factory(
+    token_factory: TokenFactory,
+) -> AuthHeadersFactory:
+    def _create_headers(user: User) -> dict[str, str]:
+        return {"Authorization": f"Bearer {token_factory(user)}"}
+
+    return _create_headers
