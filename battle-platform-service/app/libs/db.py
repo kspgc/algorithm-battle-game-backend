@@ -1,6 +1,7 @@
 # backend/battle-platform-service/app/libs/db.py
 
 from collections.abc import Generator
+from typing import cast
 
 from loguru import logger
 from sqlalchemy.exc import SQLAlchemyError
@@ -38,7 +39,9 @@ def get_session() -> Generator[Session]:
 
 
 def create_db_and_tables() -> None:
-    import app.models  # noqa: F401  確保所有 Model 註冊進 SQLModel.metadata，並避免頂部循環依賴
+    from app import models
+
+    _ = models  # 確保所有 Model 註冊進 SQLModel.metadata，並避免頂部循環依賴
 
     logger.info("Checking and creating data tables in the cloud database...")
     SQLModel.metadata.create_all(engine)
@@ -47,7 +50,7 @@ def create_db_and_tables() -> None:
 
 def ping_database(db: Session) -> bool:
     try:
-        return db.scalar(text("SELECT 1")) == 1
+        return cast(object, db.scalar(text("SELECT 1"))) == 1
     except SQLAlchemyError as e:
         logger.warning(f"Database ping failed (SQLAlchemyError): {e}")
         return False
