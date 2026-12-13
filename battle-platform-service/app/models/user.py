@@ -37,6 +37,12 @@ class User(SQLModel, table=True):
         sa_column_kwargs={"onupdate": utc_now},
     )
 
+    @property
+    def uid(self) -> int:
+        if self.id is None:
+            raise RuntimeError("使用者尚未寫入資料庫，無法取得 ID")
+        return self.id
+
     @staticmethod
     def _validate_username(user_name: str) -> None:
         if not (3 <= len(user_name) <= 20):
