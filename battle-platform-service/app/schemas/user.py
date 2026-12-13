@@ -8,7 +8,7 @@ from app.models.user import Role
 
 
 class UserRegisterRequest(BaseModel):
-    user_name: str = Field(min_length=3, max_length=20)
+    user_name: str = Field(min_length=3, max_length=20, pattern=r"^[a-zA-Z0-9_]+$")
     password: str = Field(min_length=8, max_length=128)
 
 
@@ -39,4 +39,8 @@ class UserChangePasswordRequest(BaseModel):
 
 
 class UserChangeUsernameRequest(BaseModel):
-    new_username: str = Field(min_length=3, max_length=20)
+    new_username: str = Field(
+        min_length=3,
+        max_length=20,
+        pattern=r"^[a-zA-Z0-9_]+$",
+    )
