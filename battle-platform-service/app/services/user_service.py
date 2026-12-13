@@ -66,6 +66,13 @@ class UserService:
         user.change_username(command.new_username)
         return self._save_user(user)
 
+    def promote_to_operator(self, target_user_id: int, operator_id: int) -> User:
+        target_user = self._get_user_or_raise(target_user_id)
+        operator = self._get_user_or_raise(operator_id)
+
+        target_user.promote_to_operator(operator)
+        return self._save_user(target_user)
+
     def _get_user_or_raise(self, user_id: int) -> User:
         user = self._user_repository.get_by_id(user_id)
         if not user:
@@ -76,3 +83,5 @@ class UserService:
         created_user = self._user_repository.create_user(user)
         self._user_repository.commit()
         return created_user
+
+    
