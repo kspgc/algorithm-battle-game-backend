@@ -1,8 +1,22 @@
 # backend/battle-platform-service/app/schemas/user.py
 
-from pydantic import BaseModel, Field
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.user import Role
 
 
 class UserRegisterRequest(BaseModel):
   user_name: str = Field(min_length=3, max_length=20)
   password: str = Field(min_length=8, max_length=128)
+
+
+class UserResponse(BaseModel):
+  model_config = ConfigDict(from_attributes=True)
+
+  id: int
+  user_name: str
+  role: Role
+  created_at: datetime
+  updated_at: datetime
