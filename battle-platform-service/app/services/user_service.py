@@ -25,6 +25,9 @@ class UserService:
             role=role,
         )
 
+        return self._save_user(user)
+
+    def _save_user(self, user: User) -> User:
         created_user = self._user_repository.create_user(user)
         self._user_repository.commit()
         return created_user
