@@ -16,3 +16,10 @@ dependencies = [
     "sqlmodel>=0.0.50",
     "uvicorn[standard]>=0.54.0",
 ]
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.40.2",
+    "httpx>=0.29.0",
+]
+
