@@ -21,3 +21,8 @@ class UserRepository:
     def get_by_username(self, name: str) -> User | None:
         statement = select(User).where(User.user_name == name)
         return self._db.exec(statement).first()
+
+    def create_user(self, user: User) -> User:
+        self._db.add(user)
+        self._db.flush()
+        return user
