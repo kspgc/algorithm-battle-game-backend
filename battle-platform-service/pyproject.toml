@@ -23,3 +23,6 @@ dev = [
     "httpx>=0.29.0",
 ]
 
+[tool.pytest.ini_options]
+pythonpath = ["."]
+markers = ["db: 標記需要使用真實 PostgreSQL 測試資料庫的測試"]
