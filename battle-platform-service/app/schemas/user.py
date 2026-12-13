@@ -28,6 +28,15 @@ class UserLoginRequest(BaseModel):
 
 
 class TokenResponse(BaseModel):
-  access_token: str
-  token_type: str = "bearer"
-  user: UserResponse
+    access_token: str
+    token_type: str = "bearer"
+    user: UserResponse
+
+
+class UserChangePasswordRequest(BaseModel):
+    old_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class UserChangeUsernameRequest(BaseModel):
+    new_username: str = Field(min_length=3, max_length=20)
