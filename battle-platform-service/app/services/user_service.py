@@ -1,10 +1,13 @@
 # backend/battle-platform-service/app/services/user_service.py
 
-from app.core.exceptions import UserAlreadyExistsError, InvalidCredentialsError
+from app.core.exceptions import UserAlreadyExistsError, InvalidCredentialsError, UserNotFoundError
 from app.libs.jwt import create_access_token
 from app.models.user import Role, User
 from app.repositories.user import UserRepository
-from app.schemas.user import UserRegisterRequest, UserLoginRequest, TokenResponse, UserResponse
+from app.schemas.user import (
+    UserRegisterRequest, UserLoginRequest, TokenResponse, UserResponse, 
+    UserChangePasswordRequest, UserChangeUsernameRequest
+)
 from app.utils.locks import synchronized_write
 
 
@@ -28,11 +31,6 @@ class UserService:
 
         return self._save_user(user)
 
-    def _save_user(self, user: User) -> User:
-        created_user = self._user_repository.create_user(user)
-        self._user_repository.commit()
-        return created_user
-
     def login(self, command: UserLoginRequest) -> TokenResponse:
         user = self._user_repository.get_by_username(command.user_name)
         
@@ -45,3 +43,36 @@ class UserService:
             access_token=token,
             user=UserResponse.model_validate(user),
         )
+
+    def change_password(
+        self, user_id: int, command: UserChangePasswordRequest
+    ) -> User:
+        user = self._get_user_or_raise(user_id)
+        user.change_password(
+            old_password=command.old_password,
+            new_password=command.new_password,
+        )
+        return self._save_user(user)
+
+    @synchronized_write
+    def change_username(
+        self, user_id: int, command: UserChangeUsernameRequest
+    ) -> User:
+        user = self._get_user_or_raise(user_id)
+
+        if self._user_repository.get_by_username(command.new_username):
+            raise UserAlreadyExistsError(f"使用者名稱 '{command.new_username}' 已被使用")
+
+        user.change_username(command.new_username)
+        return self._save_user(user)
+
+    def _get_user_or_raise(self, user_id: int) -> User:
+        user = self._user_repository.get_by_id(user_id)
+        if not user:
+            raise UserNotFoundError(f"找不到 ID 為 {user_id} 的使用者")
+        return user
+
+    def _save_user(self, user: User) -> User:
+        created_user = self._user_repository.create_user(user)
+        self._user_repository.commit()
+        return created_user
