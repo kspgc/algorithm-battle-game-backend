@@ -6,7 +6,10 @@ from app.api.deps import UserServiceDep
 from app.api.security import CurrentUserDep
 from app.libs.cookies import set_auth_cookie, clear_auth_cookie
 from app.models import User
-from app.schemas.user import UserRegisterRequest, UserResponse, UserLoginRequest, TokenResponse
+from app.schemas.user import (
+    UserRegisterRequest, UserResponse, UserLoginRequest, TokenResponse,
+    UserChangeUsernameRequest    
+)
 
 router = APIRouter(prefix="/user", tags=["User"])
 
@@ -29,3 +32,12 @@ def logout(response: Response) -> dict[str, str]:
 def get_my_profile(current_user: CurrentUserDep) -> User:
     """取得目前登入使用者的個人資料"""
     return current_user
+
+@router.patch("/me/username", response_model=UserResponse)
+def change_username(
+    request: UserChangeUsernameRequest,
+    current_user: CurrentUserDep,
+    service: UserServiceDep
+) -> User:
+    assert current_user.id is not None
+    return service.change_username(current_user, request)
