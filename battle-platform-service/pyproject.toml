@@ -10,6 +10,7 @@ dependencies = [
     "psycopg[binary]>=3.3.9",
     "pwdlib[argon2]>=0.4.2",
     "pydantic-settings>=2.16.4",
+    "pyjwt>=2.15.1",
     "redis>=8.2.0",
     "sqlmodel>=0.0.50",
     "uvicorn[standard]>=0.54.0",
