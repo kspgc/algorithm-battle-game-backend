@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Response, status
 
 from app.api.deps import UserServiceDep
+from app.api.security import CurrentUserDep
 from app.libs.cookies import set_auth_cookie, clear_auth_cookie
 from app.models import User
 from app.schemas.user import UserRegisterRequest, UserResponse, UserLoginRequest, TokenResponse
@@ -23,3 +24,8 @@ def login(request: UserLoginRequest, response: Response, service: UserServiceDep
 def logout(response: Response) -> dict[str, str]:
   clear_auth_cookie(response)
   return {"detail": "已成功登出"}
+
+@router.get("/me", response_model=UserResponse)
+def get_my_profile(current_user: CurrentUserDep) -> User:
+    """取得目前登入使用者的個人資料"""
+    return current_user
