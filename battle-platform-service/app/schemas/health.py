@@ -1,7 +1,7 @@
 # backend/battle-platform-service/app/schemas/health.py
 
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import cast
 
 
 @dataclass
@@ -10,8 +10,8 @@ class HealthCheckResult:
     is_healthy: bool
     message: str
 
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+    def to_dict(self) -> dict[str, object]:
+        return cast(dict[str, object], asdict(self))
 
 
 @dataclass(frozen=True)
@@ -19,5 +19,5 @@ class ReadinessResponse:
     status: str
     components: list[HealthCheckResult]
 
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+    def to_dict(self) -> dict[str, object]:
+        return cast(dict[str, object], asdict(self))
