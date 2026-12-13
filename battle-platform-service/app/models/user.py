@@ -98,5 +98,9 @@ class User(SQLModel, table=True):
     def is_admin(self) -> bool:
         return self.role == Role.ADMIN
 
+    @property
+    def is_operator_or_admin(self) -> bool:
+        return self.role in (Role.OPERATOR, Role.ADMIN)
+
     def _is_same_user(self, other: Self) -> bool:
         return self is other or (self.id is not None and self.id == other.id)
