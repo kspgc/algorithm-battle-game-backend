@@ -1,12 +1,17 @@
 # backend/battle-platform-service/app/models/user.py
 
 import re
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Self
 
 from sqlmodel import Field, SQLModel
 
 from app.libs import password
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 class Role(StrEnum):
@@ -24,6 +29,13 @@ class User(SQLModel, table=True):
     )
     hash_password: str = Field(nullable=False, max_length=255)
     role: Role = Field(default=Role.USER, nullable=False)
+
+    created_at: datetime = Field(default_factory=utc_now, nullable=False)
+    updated_at: datetime = Field(
+        default_factory=utc_now,
+        nullable=False,
+        sa_column_kwargs={"onupdate": utc_now},
+    )
 
     @staticmethod
     def _validate_username(user_name: str) -> None:
