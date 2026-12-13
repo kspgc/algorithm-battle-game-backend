@@ -16,6 +16,7 @@ class Settings(BaseSettings):
         default="development",
         validation_alias=AliasChoices("APP_ENV", "app_env"),
     )
+    jwt_key: str = Field(default="")
     # another config or environmental variables...
 
     model_config = SettingsConfigDict(
