@@ -3,7 +3,7 @@
 import re
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Self
+from typing import Self
 
 from sqlmodel import Field, SQLModel
 
@@ -21,8 +21,6 @@ class Role(StrEnum):
 
 
 class User(SQLModel, table=True):
-    __tablename__: Any = "user"
-
     id: int | None = Field(default=None, primary_key=True)
     user_name: str = Field(
         index=True, unique=True, nullable=False, max_length=20
