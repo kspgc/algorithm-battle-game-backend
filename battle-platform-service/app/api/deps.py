@@ -13,18 +13,28 @@ from app.services.user_service import UserService
 SessionDep = Annotated[Session, Depends(get_session)]
 
 
+# --- Repositories ---
+def get_user_repository(db: SessionDep) -> UserRepository:
+  return UserRepository(db)
+
+
+UserRepositoryDep = Annotated[UserRepository, Depends(get_user_repository)]
+
+
+# --- Services ---
 def get_health_service(db: SessionDep) -> HealthCheckService:
-    probes = [
-        HealthProbe(name="database", ping_fn=lambda: ping_database(db)),
-        #...
-    ]
-    return HealthCheckService(probes=probes)
+  probes = [
+      HealthProbe(name="database", ping_fn=lambda: ping_database(db)),
+      # ...
+  ]
+  return HealthCheckService(probes=probes)
+
 
 HealthServiceDep = Annotated[HealthCheckService, Depends(get_health_service)]
 
 
-def get_user_service(db: SessionDep) -> UserService:
-    user_repository = UserRepository(db)
-    return UserService(user_repository)
+def get_user_service(user_repository: UserRepositoryDep) -> UserService:
+  return UserService(user_repository)
+
 
 UserServiceDep = Annotated[UserService, Depends(get_user_service)]
