@@ -16,8 +16,8 @@ class HealthProbe:
 
 
 class HealthCheckService:
-    def __init__(self, probes: list[HealthProbe]):
-        self.probes = probes
+    def __init__(self, probes: list[HealthProbe]) -> None:
+        self.probes: list[HealthProbe] = probes
 
     def check_readiness(self) -> ReadinessResponse:
         components = [self._evaluate_probe(probe) for probe in self.probes]
@@ -31,7 +31,12 @@ class HealthCheckService:
 
     @staticmethod
     def _evaluate_probe(probe: HealthProbe) -> HealthCheckResult:
-        is_ok = probe.ping_fn()
+        try:
+            is_ok = probe.ping_fn()
+        except Exception as exc:
+            logger.warning(f"Health probe '{probe.name}' raised an exception: {exc}")
+            is_ok = False
+
         return HealthCheckResult(
             name=probe.name,
             is_healthy=is_ok,
