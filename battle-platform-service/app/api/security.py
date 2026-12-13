@@ -23,28 +23,28 @@ def get_current_user(
     credentials: BearerCredsDep = None,
     cookie_token: CookieTokenDep = None,
 ) -> User:
-  token = credentials.credentials if credentials else cookie_token
-  if not token:
-    raise InvalidCredentialsError("未提供登入憑證，請先登入")
+    token = credentials.credentials if credentials else cookie_token
+    if not token:
+        raise InvalidCredentialsError("未提供登入憑證，請先登入")
 
-  payload = decode_access_token(token)
-  user = user_repo.get_by_id(payload.user_id)
-  if not user:
-    raise InvalidCredentialsError("該使用者不存在或已被停用")
+    payload = decode_access_token(token)
+    user = user_repo.get_by_id(payload.user_id)
+    if not user:
+        raise InvalidCredentialsError("該使用者不存在或已被停用")
 
-  return user
+    return user
 
 
 CurrentUserDep = Annotated[User, Depends(get_current_user)]
 
 
 def require_roles(*allowed_roles: Role) -> Callable[[User], User]:
-  def _checker(current_user: CurrentUserDep) -> User:
-    if current_user.role not in allowed_roles:
-      raise PermissionError("權限不足，無法執行此操作")
-    return current_user
+    def _checker(current_user: CurrentUserDep) -> User:
+        if current_user.role not in allowed_roles:
+            raise PermissionError("權限不足，無法執行此操作")
+        return current_user
 
-  return _checker
+    return _checker
 
 
 OperatorUserDep = Annotated[
