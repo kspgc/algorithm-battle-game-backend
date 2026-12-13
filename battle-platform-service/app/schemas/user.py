@@ -8,15 +8,26 @@ from app.models.user import Role
 
 
 class UserRegisterRequest(BaseModel):
-  user_name: str = Field(min_length=3, max_length=20)
-  password: str = Field(min_length=8, max_length=128)
+    user_name: str = Field(min_length=3, max_length=20)
+    password: str = Field(min_length=8, max_length=128)
 
 
 class UserResponse(BaseModel):
-  model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True)
 
-  id: int
-  user_name: str
-  role: Role
-  created_at: datetime
-  updated_at: datetime
+    id: int
+    user_name: str
+    role: Role
+    created_at: datetime
+    updated_at: datetime
+
+
+class UserLoginRequest(BaseModel):
+    user_name: str = Field(min_length=1, max_length=20)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class TokenResponse(BaseModel):
+  access_token: str
+  token_type: str = "bearer"
+  user: UserResponse
