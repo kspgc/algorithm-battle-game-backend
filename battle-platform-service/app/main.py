@@ -6,10 +6,12 @@ from fastapi import FastAPI
 
 from app.api.v1 import router
 from app.core.global_exception_handler import GlobalExceptionHandler
+from app.libs.db import create_db_and_tables
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    create_db_and_tables()
     yield
 
 def create_app() -> FastAPI:
