@@ -12,8 +12,11 @@ class UserRepository:
     def __init__(self, db: Session) -> None:
         self._db = db
 
-    def refresh(self, user: User) -> None:
-        self._db.refresh(user)
+    def refresh(self) -> None:
+        self._db.refresh(User)
+
+    def commit(self) -> None:
+        self._db.commit()
 
     def get_by_id(self, id: int) -> User | None:
         return self._db.get(User, id)
