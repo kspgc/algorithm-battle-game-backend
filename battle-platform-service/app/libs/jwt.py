@@ -3,6 +3,7 @@
 import jwt
 from datetime import UTC, datetime, timedelta
 from dataclasses import dataclass
+from typing import cast
 
 from app.core.config import settings
 from app.core.exceptions import InvalidCredentialsError
@@ -28,16 +29,23 @@ def create_access_token(user_id: int, role: str) -> str:
         "role": role,
         "exp": expire,
     }
-    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)  # pyright: ignore[reportUnknownMemberType]
 
 
 def decode_access_token(token: str) -> TokenPayload:
     try:
-        raw = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        return TokenPayload(
-            user_id=int(raw["sub"]),
-            role=Role(raw["role"]),
-            exp=datetime.fromtimestamp(raw["exp"], tz=UTC),
+        raw = cast(
+            dict[str, object],
+            jwt.decode(  # pyright: ignore[reportUnknownMemberType]
+                token,
+                SECRET_KEY,
+                algorithms=[ALGORITHM],
+            ),
         )
-    except (jwt.PyJWTError, KeyError, ValueError) as e:
+        return TokenPayload(
+            user_id=int(cast(str | int, raw["sub"])),
+            role=Role(cast(str, raw["role"])),
+            exp=datetime.fromtimestamp(cast(float | int, raw["exp"]), tz=UTC),
+        )
+    except (jwt.PyJWTError, KeyError, ValueError, TypeError) as e:
         raise InvalidCredentialsError("無效或已過期的登入憑證") from e
