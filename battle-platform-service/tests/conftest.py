@@ -8,19 +8,23 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 from sqlmodel import Session, SQLModel
 
-import app.models  # noqa: F401  確保所有資料表都註冊進 metadata
+import app.models  # noqa: F401
 from app.core.config import settings
 from app.libs.db import get_session
 from app.main import app
 
 TEST_DB_NAME = "battle-platform-pytest-db"
 
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line("markers", "db: 標記需要使用真實 PostgreSQL 測試資料庫的測試")
+
 def build_db_url(database_name: str) -> str:
     url = make_url(settings.database_url)
     return url.set(database=database_name).render_as_string(hide_password=False)
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="session")
 def setup_test_database() -> Generator[str, None, None]:
+    """按需建立與銷毀獨立測試資料庫"""
     admin_url = build_db_url("postgres")
     admin_engine = create_engine(admin_url, isolation_level="AUTOCOMMIT")
 
