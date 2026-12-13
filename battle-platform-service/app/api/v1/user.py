@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Response, status
 
 from app.api.deps import UserServiceDep
-from app.libs.cookies import set_auth_cookie
+from app.libs.cookies import set_auth_cookie, clear_auth_cookie
 from app.models import User
 from app.schemas.user import UserRegisterRequest, UserResponse, UserLoginRequest, TokenResponse
 
@@ -18,3 +18,8 @@ def login(request: UserLoginRequest, response: Response, service: UserServiceDep
     token_data = service.login(request)
     set_auth_cookie(response, token_data.access_token)
     return token_data
+
+@router.post("/logout")
+def logout(response: Response) -> dict[str, str]:
+  clear_auth_cookie(response)
+  return {"detail": "已成功登出"}
