@@ -1,6 +1,7 @@
 package engine
 
 type BattleContext interface {
+	AddCharacter(char Character)
 	GetCurrentTurn() int
 	IsWalkable(pos Position) bool
 	GetCharacterByID(id string) Character
