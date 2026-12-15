@@ -1,17 +1,14 @@
 # backend/battle-platform-service/app/models/user.py
 
 import re
-from datetime import UTC, datetime
+from datetime import datetime
 from enum import StrEnum
 from typing import Self
 
 from sqlmodel import Field, SQLModel
 
 from app.libs import password
-
-
-def utc_now() -> datetime:
-    return datetime.now(UTC)
+from app.libs.time import utc_now
 
 
 class Role(StrEnum):
