@@ -10,7 +10,7 @@ from app.core.exceptions import InvalidCredentialsError
 from app.models.user import Role
 
 
-SECRET_KEY = settings.jwt_key
+SECRET_KEY = settings.jwt_key.get_secret_value()
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24
 

@@ -16,6 +16,7 @@ _ = os.environ.setdefault(
     "DATABASE_URL",
     "postgresql+psycopg://postgres:postgres@127.0.0.1:5433/algorithm_battle",
 )
+_ = os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:6380/0")
 
 from app.core.config import settings
 from app.libs.db import get_session
