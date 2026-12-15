@@ -1,0 +1,225 @@
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from app.models.bot import Language
+from app.models.match import (
+    DEFAULT_GAME_TYPE,
+    Match,
+    MatchStatus,
+    Winner,
+)
+
+
+def make_match(**overrides: Any) -> Match:
+    defaults: dict[str, Any] = {
+        "seed": 812736451,
+        "player_one_bot_id": 1,
+        "player_one_bot_name": "A",
+        "player_one_user_id": 1,
+        "player_one_user_name": "alice",
+        "player_one_language": Language.PYTHON,
+        "player_two_bot_id": 2,
+        "player_two_bot_name": "B",
+        "player_two_user_id": 2,
+        "player_two_user_name": "bob",
+        "player_two_language": Language.CPP,
+    }
+    defaults.update(overrides)
+    return Match(**defaults)
+
+
+def make_report(
+    *,
+    winner: str = "player_one",
+    player_one_score: int = 2,
+    player_two_score: int = 1,
+) -> dict[str, Any]:
+    return {
+        "match_id": "m1",
+        "seed": 812736451,
+        "winner": winner,
+        "player_one_total_score": player_one_score,
+        "player_two_total_score": player_two_score,
+        "games": [],
+    }
+
+
+def test_new_match_defaults_to_queued_with_uuid() -> None:
+    match = make_match()
+
+    assert UUID(match.id)
+    assert match.status is MatchStatus.QUEUED
+    assert match.game_type == DEFAULT_GAME_TYPE
+    assert match.winner is None
+    assert match.player_one_total_score is None
+    assert match.report_json is None
+    assert match.started_at is None
+    assert match.finished_at is None
+
+
+def test_mark_running_from_queued_sets_status_and_started_at() -> None:
+    match = make_match()
+
+    changed = match.mark_running()
+
+    assert changed is True
+    assert match.status is MatchStatus.RUNNING
+    assert match.started_at is not None
+
+
+def test_mark_running_twice_is_ignored() -> None:
+    match = make_match()
+    _ = match.mark_running()
+    started_at = match.started_at
+
+    changed = match.mark_running()
+
+    assert changed is False
+    assert match.started_at == started_at
+
+
+@pytest.mark.parametrize(
+    "status",
+    [MatchStatus.FINISHED, MatchStatus.FAILED],
+)
+def test_mark_running_from_terminal_status_is_ignored(
+    status: MatchStatus,
+) -> None:
+    match = make_match(status=status)
+
+    changed = match.mark_running()
+
+    assert changed is False
+    assert match.status is status
+
+
+@pytest.mark.parametrize(
+    "initial_status",
+    [MatchStatus.QUEUED, MatchStatus.RUNNING],
+)
+def test_mark_finished_sets_report_and_results(
+    initial_status: MatchStatus,
+) -> None:
+    match = make_match(status=initial_status)
+    report = make_report()
+
+    changed = match.mark_finished(report)
+
+    assert changed is True
+    assert match.status is MatchStatus.FINISHED
+    assert match.report_json == report
+    assert match.winner is Winner.PLAYER_ONE
+    assert match.player_one_total_score == 2
+    assert match.player_two_total_score == 1
+    assert match.finished_at is not None
+
+
+def test_mark_finished_twice_does_not_overwrite_result() -> None:
+    match = make_match()
+    _ = match.mark_finished(make_report())
+    first_finished_at = match.finished_at
+
+    changed = match.mark_finished(
+        make_report(winner="draw", player_one_score=9, player_two_score=9)
+    )
+
+    assert changed is False
+    assert match.winner is Winner.PLAYER_ONE
+    assert match.player_one_total_score == 2
+    assert match.finished_at == first_finished_at
+
+
+def test_mark_finished_on_failed_is_ignored() -> None:
+    match = make_match()
+    _ = match.mark_failed("engine_error: boom")
+
+    changed = match.mark_finished(make_report())
+
+    assert changed is False
+    assert match.status is MatchStatus.FAILED
+    assert match.report_json is None
+
+
+def test_mark_finished_with_invalid_winner_does_not_mutate_match() -> None:
+    match = make_match()
+
+    with pytest.raises(ValueError):
+        _ = match.mark_finished(make_report(winner="unknown"))
+
+    assert match.status is MatchStatus.QUEUED
+    assert match.report_json is None
+    assert match.winner is None
+
+
+def test_mark_finished_from_queued_leaves_started_at_unset() -> None:
+    match = make_match(status=MatchStatus.QUEUED, started_at=None)
+
+    _ = match.mark_finished(make_report())
+
+    assert match.started_at is None
+
+
+@pytest.mark.parametrize(
+    "initial_status",
+    [MatchStatus.QUEUED, MatchStatus.RUNNING],
+)
+def test_mark_failed_sets_error_and_finished_at(
+    initial_status: MatchStatus,
+) -> None:
+    match = make_match(status=initial_status)
+
+    changed = match.mark_failed("engine_error: boom")
+
+    assert changed is True
+    assert match.status is MatchStatus.FAILED
+    assert match.error_message == "engine_error: boom"
+    assert match.finished_at is not None
+
+
+def test_mark_failed_twice_does_not_overwrite_error() -> None:
+    match = make_match()
+    _ = match.mark_failed("first error")
+
+    changed = match.mark_failed("second error")
+
+    assert changed is False
+    assert match.error_message == "first error"
+
+
+def test_mark_failed_on_finished_is_ignored() -> None:
+    match = make_match()
+    _ = match.mark_finished(make_report())
+
+    changed = match.mark_failed("late error")
+
+    assert changed is False
+    assert match.status is MatchStatus.FINISHED
+    assert match.error_message is None
+
+
+def test_mark_failed_with_empty_message_raises() -> None:
+    match = make_match()
+
+    with pytest.raises(ValueError, match="失敗原因不可為空"):
+        _ = match.mark_failed("")
+
+    assert match.status is MatchStatus.QUEUED
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (MatchStatus.QUEUED, False),
+        (MatchStatus.RUNNING, False),
+        (MatchStatus.FINISHED, True),
+        (MatchStatus.FAILED, True),
+    ],
+)
+def test_is_terminal(status: MatchStatus, expected: bool) -> None:
+    match = make_match(status=status)
+
+    assert match.is_terminal is expected
