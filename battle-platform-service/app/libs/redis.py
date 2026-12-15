@@ -6,20 +6,30 @@ from redis.asyncio import Redis
 
 from app.core.config import settings
 
-# 模組層級共用同一個 async client。
-redis_client: Redis = Redis.from_url(
-    settings.redis_url,
-    encoding="utf-8",
-    decode_responses=True,
-)
+redis_client: Redis | None = None
+
+
+def init_redis() -> Redis:
+    global redis_client
+    redis_client = Redis.from_url(
+        settings.redis_url,
+        encoding="utf-8",
+        decode_responses=True,
+    )
+    return redis_client
 
 
 def get_redis() -> Redis:
+    if redis_client is None:
+        return init_redis()
     return redis_client
 
 
 async def close_redis() -> None:
-    await redis_client.aclose()
+    global redis_client
+    if redis_client is not None:
+        await redis_client.aclose()
+        redis_client = None
 
 
-__all__ = ["close_redis", "get_redis", "redis_client"]
+__all__ = ["close_redis", "get_redis", "init_redis", "redis_client"]
