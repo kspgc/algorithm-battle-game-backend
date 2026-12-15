@@ -81,7 +81,7 @@ def test_wrong_signature_raises_invalid_credentials_error() -> None:
             "role": Role.USER.value,
             "exp": future_timestamp(),
         },
-        secret="wrong-secret",
+        secret="wrong-secret-" + "x" * 32,
     )
 
     with pytest.raises(InvalidCredentialsError):
