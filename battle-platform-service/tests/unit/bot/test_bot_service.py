@@ -101,7 +101,7 @@ def make_create_request(
     )
 
 
-def test_create_adds_bot_with_normalized_name_and_commits(
+def test_create_adds_bot_with_normalized_name(
     service: BotService,
     repository: InMemoryBotRepository,
 ) -> None:
@@ -113,7 +113,7 @@ def test_create_adds_bot_with_normalized_name_and_commits(
     assert bot.owner_id == 1
     assert bot.name == "貪心坦克"
     assert repository.bots == {bot.id: bot}
-    assert repository.commit_count == 1
+    assert repository.commit_count == 0
 
 
 def test_create_with_duplicate_name_same_owner_raises_conflict(
@@ -127,7 +127,7 @@ def test_create_with_duplicate_name_same_owner_raises_conflict(
         _ = service.create(owner, make_create_request(name=" A "))
 
     assert len(repository.bots) == 1
-    assert repository.commit_count == 1
+    assert repository.commit_count == 0
 
 
 def test_create_allows_same_name_for_different_owner(
@@ -224,7 +224,7 @@ def test_get_missing_bot_raises_not_found(service: BotService) -> None:
         _ = service.get_bot(make_user(1), 999)
 
 
-def test_update_bot_updates_fields_and_commits(
+def test_update_bot_updates_fields(
     service: BotService,
     repository: InMemoryBotRepository,
 ) -> None:
@@ -244,7 +244,7 @@ def test_update_bot_updates_fields_and_commits(
     assert updated.name == "新名稱"
     assert updated.language is Language.CPP
     assert updated.source_code == "int main(){}"
-    assert repository.commit_count == 2
+    assert repository.commit_count == 0
 
 
 def test_update_bot_with_empty_command_raises_value_error(
@@ -301,7 +301,7 @@ def test_update_missing_bot_raises_not_found(
         _ = service.update_bot(make_user(1), 999, BotUpdateRequest(name="B"))
 
 
-def test_delete_bot_removes_bot_and_commits(
+def test_delete_bot_removes_bot(
     service: BotService,
     repository: InMemoryBotRepository,
 ) -> None:
@@ -312,7 +312,7 @@ def test_delete_bot_removes_bot_and_commits(
 
     assert repository.bots == {}
     assert repository.deleted == [bot]
-    assert repository.commit_count == 2
+    assert repository.commit_count == 0
 
 
 def test_delete_bot_by_non_owner_raises_permission_error(

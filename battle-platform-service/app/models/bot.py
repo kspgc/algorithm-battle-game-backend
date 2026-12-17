@@ -1,5 +1,3 @@
-# backend/battle-platform-service/app/models/bot.py
-
 from datetime import datetime
 from enum import StrEnum
 from typing import Self
@@ -35,7 +33,7 @@ class Bot(SQLModel, table=True):
     )
 
     @staticmethod
-    def _validate_name(name: str) -> str:
+    def normalize_name(name: str) -> str:
         stripped = name.strip()
         if not (1 <= len(stripped) <= NAME_MAX_LENGTH):
             raise ValueError(
@@ -61,11 +59,11 @@ class Bot(SQLModel, table=True):
         language: Language,
         source_code: str,
     ) -> Self:
-        validated_name = cls._validate_name(name)
+        normalized_name = cls.normalize_name(name)
         cls._validate_source_code(source_code)
         return cls(
             owner_id=owner_id,
-            name=validated_name,
+            name=normalized_name,
             language=language,
             source_code=source_code,
         )
@@ -80,12 +78,12 @@ class Bot(SQLModel, table=True):
         if name is None and language is None and source_code is None:
             raise ValueError("至少需要更新一個欄位")
 
-        validated_name = self._validate_name(name) if name is not None else None
+        normalized_name = self.normalize_name(name) if name is not None else None
         if source_code is not None:
             self._validate_source_code(source_code)
 
-        if validated_name is not None:
-            self.name = validated_name
+        if normalized_name is not None:
+            self.name = normalized_name
         if language is not None:
             self.language = language
         if source_code is not None:
