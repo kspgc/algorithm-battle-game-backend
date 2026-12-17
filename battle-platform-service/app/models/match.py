@@ -11,6 +11,7 @@ from sqlmodel import Field, SQLModel
 
 from app.libs.time import utc_now
 from app.models.bot import Language
+from app.models.match_report import MatchReport, Winner
 
 DEFAULT_GAME_TYPE = "tactics"
 INT64_MIN = -(2**63)
@@ -22,12 +23,6 @@ class MatchStatus(StrEnum):
     RUNNING = "running"
     FINISHED = "finished"
     FAILED = "failed"
-
-
-class Winner(StrEnum):
-    PLAYER_ONE = "player_one"
-    PLAYER_TWO = "player_two"
-    DRAW = "draw"
 
 
 @dataclass(frozen=True)
@@ -125,19 +120,21 @@ class Match(SQLModel, table=True):
         self.started_at = utc_now()
         return True
 
-    def mark_finished(self, report: dict[str, Any]) -> bool:
+    @property
+    def report(self) -> MatchReport | None:
+        if self.report_json is None:
+            return None
+        return MatchReport.model_validate(self.report_json)
+
+    def mark_finished(self, report: MatchReport) -> bool:
         if self.status not in (MatchStatus.QUEUED, MatchStatus.RUNNING):
             return False
 
-        winner = Winner(report["winner"])
-        player_one_total_score = report["player_one_total_score"]
-        player_two_total_score = report["player_two_total_score"]
-
         self.status = MatchStatus.FINISHED
-        self.report_json = report
-        self.winner = winner
-        self.player_one_total_score = player_one_total_score
-        self.player_two_total_score = player_two_total_score
+        self.report_json = report.model_dump(mode="json")
+        self.winner = report.winner
+        self.player_one_total_score = report.player_one_total_score
+        self.player_two_total_score = report.player_two_total_score
         self.finished_at = utc_now()
         return True
 

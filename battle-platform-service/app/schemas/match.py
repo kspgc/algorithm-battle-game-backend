@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.bot import Language
 from app.models.match import MatchStatus, Winner
-
-FirstMover = Literal["player_one", "player_two"]
-
+from app.models.match_report import FirstMover
 
 class PlayerRef(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(from_attributes=True)

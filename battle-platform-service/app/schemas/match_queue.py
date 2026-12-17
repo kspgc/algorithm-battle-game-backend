@@ -1,15 +1,19 @@
 # backend/battle-platform-service/app/schemas/match_queue.py
 
 from datetime import datetime
-from typing import Any, Literal, Self
+from typing import Literal, Self
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 from app.models.bot import SOURCE_CODE_MAX_BYTES, Language
-from app.models.match import Winner
+from app.models.match_report import (
+    FirstMover,
+    GameReport,
+    MatchReport,
+    Winner,
+)
 
 ResultStatus = Literal["running", "finished", "failed"]
-FirstMover = Literal["player_one", "player_two"]
 
 
 class MatchTaskMessage(BaseModel):
@@ -30,28 +34,6 @@ class MatchTaskMessage(BaseModel):
         if len(value.encode("utf-8")) > SOURCE_CODE_MAX_BYTES:
             raise ValueError(f"程式碼不可超過 {SOURCE_CODE_MAX_BYTES} bytes")
         return value
-
-
-class GameReport(BaseModel):
-    game_number: int
-    first_mover: FirstMover
-    winner: Winner
-    player_one_score: int
-    player_two_score: int
-    termination_reason: str
-    replay_frames: list[Any]
-    player_one_stderr: str = ""
-    player_two_stderr: str = ""
-
-
-class MatchReport(BaseModel):
-    match_id: str
-    seed: int
-    winner: Winner
-    player_one_total_score: int
-    player_two_total_score: int
-    games: list[GameReport] = Field(min_length=2, max_length=2)
-    system_error: str = ""
 
 
 class MatchResultError(BaseModel):

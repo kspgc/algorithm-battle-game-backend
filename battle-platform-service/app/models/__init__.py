@@ -2,12 +2,15 @@
 
 from app.models.bot import Bot, Language
 from app.models.match import Match, MatchStatus, PlayerSnapshot, Winner
+from app.models.match_report import GameReport, MatchReport
 from app.models.user import User
 
 __all__ = [
     "Bot",
+    "GameReport",
     "Language",
     "Match",
+    "MatchReport",
     "MatchStatus",
     "PlayerSnapshot",
     "User",

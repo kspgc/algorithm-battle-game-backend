@@ -13,6 +13,7 @@ from app.models.match import (
     PlayerSnapshot,
     Winner,
 )
+from app.models.match_report import GameReport, MatchReport
 
 
 def make_match(**overrides: Any) -> Match:
@@ -33,20 +34,32 @@ def make_match(**overrides: Any) -> Match:
     return Match(**defaults)
 
 
+def make_game_report(game_number: int = 1) -> GameReport:
+    return GameReport(
+        game_number=game_number,
+        first_mover="player_one",
+        winner=Winner.PLAYER_ONE,
+        player_one_score=1,
+        player_two_score=0,
+        termination_reason="max_steps_exceeded",
+        replay_frames=[{"type": "init"}],
+    )
+
+
 def make_report(
     *,
-    winner: str = "player_one",
+    winner: Winner = Winner.PLAYER_ONE,
     player_one_score: int = 2,
     player_two_score: int = 1,
-) -> dict[str, Any]:
-    return {
-        "match_id": "m1",
-        "seed": 812736451,
-        "winner": winner,
-        "player_one_total_score": player_one_score,
-        "player_two_total_score": player_two_score,
-        "games": [],
-    }
+) -> MatchReport:
+    return MatchReport(
+        match_id="m1",
+        seed=812736451,
+        winner=winner,
+        player_one_total_score=player_one_score,
+        player_two_total_score=player_two_score,
+        games=[make_game_report(1), make_game_report(2)],
+    )
 
 
 def test_new_match_defaults_to_queued_with_uuid() -> None:
@@ -112,7 +125,7 @@ def test_mark_finished_sets_report_and_results(
 
     assert changed is True
     assert match.status is MatchStatus.FINISHED
-    assert match.report_json == report
+    assert match.report_json == report.model_dump(mode="json")
     assert match.winner is Winner.PLAYER_ONE
     assert match.player_one_total_score == 2
     assert match.player_two_total_score == 1
@@ -125,7 +138,7 @@ def test_mark_finished_twice_does_not_overwrite_result() -> None:
     first_finished_at = match.finished_at
 
     changed = match.mark_finished(
-        make_report(winner="draw", player_one_score=9, player_two_score=9)
+        make_report(winner=Winner.DRAW, player_one_score=9, player_two_score=9)
     )
 
     assert changed is False
@@ -145,15 +158,19 @@ def test_mark_finished_on_failed_is_ignored() -> None:
     assert match.report_json is None
 
 
-def test_mark_finished_with_invalid_winner_does_not_mutate_match() -> None:
+def test_report_property_returns_typed_report_after_finish() -> None:
+    match = make_match()
+    report = make_report()
+
+    _ = match.mark_finished(report)
+
+    assert match.report == report
+
+
+def test_report_property_returns_none_before_finish() -> None:
     match = make_match()
 
-    with pytest.raises(ValueError):
-        _ = match.mark_finished(make_report(winner="unknown"))
-
-    assert match.status is MatchStatus.QUEUED
-    assert match.report_json is None
-    assert match.winner is None
+    assert match.report is None
 
 
 def test_mark_finished_from_queued_leaves_started_at_unset() -> None:
