@@ -58,6 +58,14 @@ def test_init_redis_decodes_responses_as_utf8() -> None:
     assert connection_kwargs["encoding"] == "utf-8"
 
 
+def test_init_redis_disables_socket_timeout_for_blocking_queue_reads() -> None:
+    client = redis_module.init_redis()
+    connection_kwargs = client.connection_pool.connection_kwargs
+
+    assert connection_kwargs["socket_timeout"] is None
+    assert connection_kwargs["socket_connect_timeout"] == 5
+
+
 def test_close_redis_closes_and_resets_module_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
