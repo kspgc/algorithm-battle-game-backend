@@ -18,6 +18,8 @@ def init_redis() -> Redis:
         settings.redis_url,
         encoding="utf-8",
         decode_responses=True,
+        socket_timeout=None,
+        socket_connect_timeout=5,
     )
     return redis_client
 
