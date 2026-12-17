@@ -7,9 +7,11 @@ from sqlmodel import Session
 
 from app.libs.db import get_session, ping_database
 from app.repositories.bot import BotRepository
+from app.repositories.match import MatchRepository
 from app.repositories.user import UserRepository
 from app.services.bot_service import BotService
 from app.services.health_service import HealthCheckService, HealthProbe
+from app.services.match_service import MatchService
 from app.services.user_service import UserService
 
 SessionDep = Annotated[Session, Depends(get_session)]
@@ -28,6 +30,13 @@ def get_bot_repository(db: SessionDep) -> BotRepository:
 
 
 BotRepositoryDep = Annotated[BotRepository, Depends(get_bot_repository)]
+
+
+def get_match_repository(db: SessionDep) -> MatchRepository:
+  return MatchRepository(db)
+
+
+MatchRepositoryDep = Annotated[MatchRepository, Depends(get_match_repository)]
 
 
 # --- Services ---
@@ -54,3 +63,14 @@ def get_bot_service(bot_repository: BotRepositoryDep) -> BotService:
 
 
 BotServiceDep = Annotated[BotService, Depends(get_bot_service)]
+
+
+def get_match_service(
+  match_repository: MatchRepositoryDep,
+  bot_repository: BotRepositoryDep,
+  user_repository: UserRepositoryDep,
+) -> MatchService:
+  return MatchService(match_repository, bot_repository, user_repository)
+
+
+MatchServiceDep = Annotated[MatchService, Depends(get_match_service)]
