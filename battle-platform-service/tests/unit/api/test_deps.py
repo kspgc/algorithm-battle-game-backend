@@ -39,7 +39,7 @@ def test_get_health_service_builds_database_probe(
     service = deps.get_health_service(session)
 
     assert isinstance(service, HealthCheckService)
-    assert [probe.name for probe in service.probes] == ["database"]
+    assert [probe.name for probe in service.probes] == ["database", "redis"]
     assert service.probes[0].ping_fn() is True
 
 

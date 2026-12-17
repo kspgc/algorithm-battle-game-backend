@@ -29,7 +29,12 @@ def test_readiness_returns_ready_with_healthy_database(client: TestClient) -> No
             "name": "database",
             "is_healthy": True,
             "message": "healthy",
-        }
+        },
+        {
+            "name": "redis",
+            "is_healthy": True,
+            "message": "healthy",
+        },
     ]
 
 
