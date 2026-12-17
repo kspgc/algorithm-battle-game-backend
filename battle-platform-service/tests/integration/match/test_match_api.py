@@ -28,7 +28,7 @@ class QueueStub:
 @pytest.fixture
 def queue_stub(monkeypatch: pytest.MonkeyPatch) -> QueueStub:
     stub = QueueStub()
-    monkeypatch.setattr("app.api.v1.match.enqueue_match_task", stub)
+    monkeypatch.setattr("app.services.match_service.enqueue_match_task", stub)
     return stub
 
 
@@ -252,7 +252,7 @@ def test_enqueue_failure_returns_503_and_marks_match_failed(
     async def fail_enqueue(_message: MatchTaskMessage) -> None:
         raise ConnectionError("redis down")
 
-    monkeypatch.setattr("app.api.v1.match.enqueue_match_task", fail_enqueue)
+    monkeypatch.setattr("app.services.match_service.enqueue_match_task", fail_enqueue)
 
     response = client.post(
         "/matches",
