@@ -6,6 +6,7 @@ from fastapi import Depends
 from sqlmodel import Session
 
 from app.libs.db import get_session, ping_database
+from app.libs.redis import ping_redis
 from app.repositories.bot import BotRepository
 from app.repositories.match import MatchRepository
 from app.repositories.user import UserRepository
@@ -43,7 +44,7 @@ MatchRepositoryDep = Annotated[MatchRepository, Depends(get_match_repository)]
 def get_health_service(db: SessionDep) -> HealthCheckService:
   probes = [
       HealthProbe(name="database", ping_fn=lambda: ping_database(db)),
-      # ...
+      HealthProbe(name="redis", ping_fn=ping_redis),
   ]
   return HealthCheckService(probes=probes)
 
