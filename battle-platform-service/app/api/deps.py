@@ -6,7 +6,9 @@ from fastapi import Depends
 from sqlmodel import Session
 
 from app.libs.db import get_session, ping_database
+from app.repositories.bot import BotRepository
 from app.repositories.user import UserRepository
+from app.services.bot_service import BotService
 from app.services.health_service import HealthCheckService, HealthProbe
 from app.services.user_service import UserService
 
@@ -19,6 +21,13 @@ def get_user_repository(db: SessionDep) -> UserRepository:
 
 
 UserRepositoryDep = Annotated[UserRepository, Depends(get_user_repository)]
+
+
+def get_bot_repository(db: SessionDep) -> BotRepository:
+  return BotRepository(db)
+
+
+BotRepositoryDep = Annotated[BotRepository, Depends(get_bot_repository)]
 
 
 # --- Services ---
@@ -38,3 +47,10 @@ def get_user_service(user_repository: UserRepositoryDep) -> UserService:
 
 
 UserServiceDep = Annotated[UserService, Depends(get_user_service)]
+
+
+def get_bot_service(bot_repository: BotRepositoryDep) -> BotService:
+  return BotService(bot_repository)
+
+
+BotServiceDep = Annotated[BotService, Depends(get_bot_service)]
