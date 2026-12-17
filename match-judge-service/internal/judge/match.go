@@ -3,11 +3,13 @@ package judge
 import "encoding/json"
 
 type MatchRequest struct {
-	MatchID       string `json:"match_id"`
-	GameType      string `json:"game_type"`
-	Seed          int64  `json:"seed"`
-	PlayerOneCode string `json:"player_one_code"`
-	PlayerTwoCode string `json:"player_two_code"`
+	MatchID           string `json:"match_id"`
+	GameType          string `json:"game_type"`
+	Seed              int64  `json:"seed"`
+	PlayerOneLanguage string `json:"player_one_language"`
+	PlayerOneCode     string `json:"player_one_code"`
+	PlayerTwoLanguage string `json:"player_two_language"`
+	PlayerTwoCode     string `json:"player_two_code"`
 }
 
 type GameOutcome struct {
