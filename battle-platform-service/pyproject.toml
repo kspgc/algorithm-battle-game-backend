@@ -6,7 +6,26 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.165.0",
+    "loguru>=0.8.0",
     "psycopg[binary]>=3.3.9",
+    "pwdlib[argon2]>=0.4.2",
+    "pydantic-settings>=2.16.4",
+    "pyjwt>=2.15.1",
+    "pytest>=9.2.0",
     "redis>=8.2.0",
+    "sqlmodel>=0.0.50",
     "uvicorn[standard]>=0.54.0",
+]
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.40.2",
+    "httpx>=0.29.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+markers = ["db: 標記需要使用真實 PostgreSQL 測試資料庫的測試"]
+filterwarnings = [
+    "ignore::starlette.exceptions.StarletteDeprecationWarning",
 ]
