@@ -1,11 +1,9 @@
 # backend/battle-platform-service/app/api/v1/match.py
 
-from loguru import logger
 from fastapi import APIRouter, Query, status
 
 from app.api.deps import MatchServiceDep
 from app.api.security import CurrentUserDep
-from app.core.exceptions import EnqueueFailedError
 from app.models.match import MatchStatus
 from app.schemas.match import (
     MatchCreateRequest,
@@ -13,11 +11,7 @@ from app.schemas.match import (
     MatchListResponse,
     ReplayResponse,
 )
-from app.services.match_service import (
-    build_match_detail,
-    build_match_summary,
-)
-from app.services.queue_producer import enqueue_match_task
+from app.utils.match_presenter import build_match_detail, build_match_summary
 
 router = APIRouter(prefix="/matches", tags=["Match"])
 
@@ -29,14 +23,7 @@ async def create_match(
     service: MatchServiceDep,
 ) -> MatchDetail:
     """建立對局並排入裁判佇列。"""
-    match, task_message = service.create_match(current_user, request)
-    try:
-        await enqueue_match_task(task_message)
-    except Exception:
-        logger.exception(f"對局 {match.id} 寫入佇列失敗")
-        service.mark_enqueue_failed(match)
-        raise EnqueueFailedError("佇列寫入失敗")
-    return build_match_detail(match)
+    return await service.create_match(current_user, request)
 
 
 @router.get("", response_model=MatchListResponse)
