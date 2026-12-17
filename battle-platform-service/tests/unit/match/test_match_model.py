@@ -10,6 +10,7 @@ from app.models.match import (
     DEFAULT_GAME_TYPE,
     Match,
     MatchStatus,
+    PlayerSnapshot,
     Winner,
 )
 
@@ -223,3 +224,93 @@ def test_is_terminal(status: MatchStatus, expected: bool) -> None:
     match = make_match(status=status)
 
     assert match.is_terminal is expected
+
+
+def make_player_snapshot(
+    *,
+    bot_id: int = 1,
+    bot_name: str = "A",
+    user_id: int = 1,
+    user_name: str = "alice",
+    language: Language = Language.PYTHON,
+) -> PlayerSnapshot:
+    return PlayerSnapshot(
+        bot_id=bot_id,
+        bot_name=bot_name,
+        user_id=user_id,
+        user_name=user_name,
+        language=language,
+    )
+
+
+def test_create_copies_both_player_snapshots() -> None:
+    player_one = make_player_snapshot()
+    player_two = make_player_snapshot(
+        bot_id=2,
+        bot_name="B",
+        user_id=2,
+        user_name="bob",
+        language=Language.CPP,
+    )
+
+    match = Match.create(
+        seed=812736451,
+        player_one=player_one,
+        player_two=player_two,
+    )
+
+    assert match.player_one_bot_id == 1
+    assert match.player_one_bot_name == "A"
+    assert match.player_one_user_id == 1
+    assert match.player_one_user_name == "alice"
+    assert match.player_one_language is Language.PYTHON
+    assert match.player_two_bot_id == 2
+    assert match.player_two_bot_name == "B"
+    assert match.player_two_user_id == 2
+    assert match.player_two_user_name == "bob"
+    assert match.player_two_language is Language.CPP
+
+
+def test_create_defaults_to_queued_with_uuid_and_seed() -> None:
+    match = Match.create(
+        seed=812736451,
+        player_one=make_player_snapshot(),
+        player_two=make_player_snapshot(bot_id=2),
+    )
+
+    assert UUID(match.id)
+    assert match.status is MatchStatus.QUEUED
+    assert match.game_type == DEFAULT_GAME_TYPE
+    assert match.seed == 812736451
+
+
+@pytest.mark.parametrize("seed", [-(2**63), 2**63 - 1, 0])
+def test_create_accepts_int64_boundary_seeds(seed: int) -> None:
+    match = Match.create(
+        seed=seed,
+        player_one=make_player_snapshot(),
+        player_two=make_player_snapshot(bot_id=2),
+    )
+
+    assert match.seed == seed
+
+
+@pytest.mark.parametrize("seed", [2**63, -(2**63) - 1])
+def test_create_rejects_seed_outside_int64(seed: int) -> None:
+    with pytest.raises(ValueError):
+        _ = Match.create(
+            seed=seed,
+            player_one=make_player_snapshot(),
+            player_two=make_player_snapshot(bot_id=2),
+        )
+
+
+@pytest.mark.parametrize("game_type", ["", "   "])
+def test_create_rejects_empty_game_type(game_type: str) -> None:
+    with pytest.raises(ValueError):
+        _ = Match.create(
+            seed=1,
+            player_one=make_player_snapshot(),
+            player_two=make_player_snapshot(bot_id=2),
+            game_type=game_type,
+        )

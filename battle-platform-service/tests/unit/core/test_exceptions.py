@@ -3,8 +3,13 @@ from __future__ import annotations
 import pytest
 
 from app.core.exceptions import (
+    BotAlreadyExistsError,
+    BotNotFoundError,
     DomainException,
+    EnqueueFailedError,
     InvalidCredentialsError,
+    MatchNotFinishedError,
+    MatchNotFoundError,
     ServiceUnhealthyError,
     UserAlreadyExistsError,
     UserNotFoundError,
@@ -27,6 +32,11 @@ def test_domain_exception_defaults_to_internal_server_error() -> None:
         (InvalidCredentialsError, 401),
         (UserAlreadyExistsError, 409),
         (UserNotFoundError, 404),
+        (BotNotFoundError, 404),
+        (BotAlreadyExistsError, 409),
+        (MatchNotFoundError, 404),
+        (MatchNotFinishedError, 409),
+        (EnqueueFailedError, 503),
     ],
 )
 def test_domain_exception_subclasses_expose_expected_status(

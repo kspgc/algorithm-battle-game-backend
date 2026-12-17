@@ -1,8 +1,9 @@
 # backend/battle-platform-service/app/models/match.py
 
+from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Self
 from uuid import uuid4
 
 from sqlalchemy import JSON, BigInteger, Column, Text
@@ -12,6 +13,8 @@ from app.libs.time import utc_now
 from app.models.bot import Language
 
 DEFAULT_GAME_TYPE = "tactics"
+INT64_MIN = -(2**63)
+INT64_MAX = 2**63 - 1
 
 
 class MatchStatus(StrEnum):
@@ -25,6 +28,15 @@ class Winner(StrEnum):
     PLAYER_ONE = "player_one"
     PLAYER_TWO = "player_two"
     DRAW = "draw"
+
+
+@dataclass(frozen=True)
+class PlayerSnapshot:
+    bot_id: int
+    bot_name: str
+    user_id: int
+    user_name: str
+    language: Language
 
 
 class Match(SQLModel, table=True):
@@ -73,6 +85,34 @@ class Match(SQLModel, table=True):
     )
     started_at: datetime | None = Field(default=None, nullable=True)
     finished_at: datetime | None = Field(default=None, nullable=True)
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        seed: int,
+        player_one: PlayerSnapshot,
+        player_two: PlayerSnapshot,
+        game_type: str = DEFAULT_GAME_TYPE,
+    ) -> Self:
+        if not (INT64_MIN <= seed <= INT64_MAX):
+            raise ValueError("seed 必須是 int64 範圍內的整數")
+        if not game_type.strip():
+            raise ValueError("game_type 不可為空")
+        return cls(
+            game_type=game_type,
+            seed=seed,
+            player_one_bot_id=player_one.bot_id,
+            player_one_bot_name=player_one.bot_name,
+            player_one_user_id=player_one.user_id,
+            player_one_user_name=player_one.user_name,
+            player_one_language=player_one.language,
+            player_two_bot_id=player_two.bot_id,
+            player_two_bot_name=player_two.bot_name,
+            player_two_user_id=player_two.user_id,
+            player_two_user_name=player_two.user_name,
+            player_two_language=player_two.language,
+        )
 
     @property
     def is_terminal(self) -> bool:
