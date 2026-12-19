@@ -2,16 +2,10 @@ package match
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"match-judge-service/internal/bot"
 	"match-judge-service/internal/sandbox"
-)
-
-const (
-	acquireTimeout      = 2 * time.Second
-	startProcessTimeout = 2 * time.Second
 )
 
 type Runner struct {
@@ -24,132 +18,140 @@ func NewRunner(pool *sandbox.Pool) *Runner {
 	}
 }
 
-// 對外的主要入口
+// 對外入口
 func (runner *Runner) RunMatch(
 	ctx context.Context,
 	playerOneCode string,
 	playerTwoCode string,
-) error {
+) (Replay, error) {
 
-	// 執行對局，這個函式返回前會完成資源清理
-	err := runner.runWithResources(
+	replay, err := runner.runMatch(
 		ctx,
 		playerOneCode,
 		playerTwoCode,
 	)
 
-	// =================================
-	// 後續處理區域
-	// =================================
-
 	if err != nil {
-		// TODO: 記錄對局錯誤
-		// TODO: 判斷是否需要判定玩家敗北
-		// TODO: 整理錯誤資訊
-		return err
+		// TODO: 記錄錯誤、分類失敗原因
+		return Replay{}, err
 	}
 
-	// TODO: 儲存對局結果
-	// TODO: 回報對局完成
+	// TODO: 後續處理，例如儲存 Replay、回報 Worker
 
-	return nil
+	return replay, nil
 }
 
-// 負責取得資源、啟動程式及執行對局
-func (runner *Runner) runWithResources(
+// 實際對局流程
+func (runner *Runner) runMatch(
 	ctx context.Context,
 	playerOneCode string,
 	playerTwoCode string,
-) error {
+) (Replay, error) {
 
-	// =================================
-	// 1. 取得兩個 Sandbox
-	// =================================
+	// 1. 取得 Sandbox
+	playerOneSandbox, playerTwoSandbox, err :=
+		runner.acquireSandboxes(ctx)
 
-	acquireCtx, cancelAcquire := context.WithTimeout(
-		ctx,
-		acquireTimeout,
-	)
-	defer cancelAcquire()
-
-	playerOneSandbox, err := runner.pool.Acquire(acquireCtx)
 	if err != nil {
-		return fmt.Errorf("acquire player one sandbox: %w", err)
+		return Replay{}, err
 	}
 
-	// 取得成功後，立即安排歸還
 	defer runner.pool.Release(playerOneSandbox)
-
-	playerTwoSandbox, err := runner.pool.Acquire(acquireCtx)
-	if err != nil {
-		return fmt.Errorf("acquire player two sandbox: %w", err)
-	}
-
 	defer runner.pool.Release(playerTwoSandbox)
 
-	// =================================
-	// 2. 啟動兩個玩家程式
-	// =================================
-
-	startCtx, cancelStart := context.WithTimeout(
-		ctx,
-		startProcessTimeout,
-	)
-
-	playerOneProcess, err := playerOneSandbox.StartProcess(
-		startCtx,
-		playerOneCode,
-	)
-
-	cancelStart()
-
+	// 2. 啟動玩家程式
+	playerOne, err := startClient(ctx, playerOneSandbox, playerOneCode)
 	if err != nil {
-		return fmt.Errorf("start player one process: %w", err)
+		return Replay{}, err
 	}
-
-	startCtx, cancelStart = context.WithTimeout(
-		ctx,
-		startProcessTimeout,
-	)
-
-	playerTwoProcess, err := playerTwoSandbox.StartProcess(
-		startCtx,
-		playerTwoCode,
-	)
-
-	cancelStart()
-
-	if err != nil {
-		// 第一個程序已經啟動，關閉其通訊連線
-		playerOneProcess.Close()
-
-		return fmt.Errorf("start player two process: %w", err)
-	}
-
-	// =================================
-	// 3. 建立 Bot Client
-	// =================================
-
-	playerOne := bot.NewClient(playerOneProcess)
-	playerTwo := bot.NewClient(playerTwoProcess)
-
-	// 注意 defer 的執行順序：
-	// Client.Close 會先執行，Pool.Release 後執行。
-
 	defer playerOne.Close()
+
+	playerTwo, err := startClient(ctx, playerTwoSandbox, playerTwoCode)
+	if err != nil {
+		return Replay{}, err
+	}
 	defer playerTwo.Close()
 
-	// =================================
-	// 4. 初始化雙方
-	// =================================
+	// 3. 初始化雙方
+	if err := initializePlayers(ctx, playerOne, playerTwo); err != nil {
+		return Replay{}, err
+	}
 
-	// TODO: InitRequest()
+	// 4. 執行對局
+	replay, err := playMatch(ctx, playerOne, playerTwo)
+	if err != nil {
+		return Replay{}, err
+	}
 
-	// =================================
-	// 5. 執行對戰
-	// =================================
+	return replay, nil
+}
 
-	// TODO: 執行回合、取得玩家行動、更新遊戲狀態
+// 取得兩個 Sandbox
+func (runner *Runner) acquireSandboxes(
+	ctx context.Context,
+) (*sandbox.Sandbox, *sandbox.Sandbox, error) {
 
+	acquireCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	playerOne, err := runner.pool.Acquire(acquireCtx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	playerTwo, err := runner.pool.Acquire(acquireCtx)
+	if err != nil {
+		runner.pool.Release(playerOne)
+		return nil, nil, err
+	}
+
+	return playerOne, playerTwo, nil
+}
+
+// 啟動玩家程式
+func startClient(
+	ctx context.Context,
+	sandboxInstance *sandbox.Sandbox,
+	code string,
+) (*bot.Client, error) {
+
+	startCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	process, err := sandboxInstance.StartProcess(startCtx, code)
+	if err != nil {
+		return nil, err
+	}
+
+	return bot.NewClient(process), nil
+}
+
+// 初始化雙方
+func initializePlayers(
+	ctx context.Context,
+	playerOne *bot.Client,
+	playerTwo *bot.Client,
+) error {
+
+	// TODO: 呼叫雙方 InitRequest
 	return nil
+}
+
+// 執行對局
+func playMatch(
+	ctx context.Context,
+	playerOne *bot.Client,
+	playerTwo *bot.Client,
+) (Replay, error) {
+
+	replay := Replay{}
+
+	// TODO:
+	// 1. 取得雙方行動
+	// 2. 執行遊戲規則
+	// 3. 更新遊戲狀態
+	// 4. 將每回合狀態加入 replay.Frames
+	// 5. 判斷是否結束
+
+	return replay, nil
 }
