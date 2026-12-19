@@ -24,6 +24,13 @@ const (
 	DirectionRight Direction = "right"
 )
 
+type EndReason string
+
+const (
+	EndReasonNormal    EndReason = "normal"
+	EndReasonTurnLimit EndReason = "turn_limit"
+)
+
 type InitReplay struct {
 	First PlayerSide              `json:"first"`
 	Unit  map[PlayerSide][]string `json:"unit"`
@@ -36,8 +43,8 @@ type ActionLog struct {
 }
 
 type MatchResult struct {
-	Winner Winner `json:"winner"`
-	Reason string `json:"reason"`
+	Winner Winner    `json:"winner"`
+	Reason EndReason `json:"reason"`
 }
 
 type Replay struct {
