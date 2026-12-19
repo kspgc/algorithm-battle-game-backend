@@ -5,16 +5,21 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-
-	"match-judge-service/internal/sandbox"
 )
 
+type Process interface {
+	SendLine(payload string) error
+	ReadLine(ctx context.Context) (string, error)
+	Stderr() string
+	Close()
+}
+
 type Client struct {
-	process     *sandbox.BotProcess
+	process     Process
 	requestLock sync.Mutex
 }
 
-func NewClient(process *sandbox.BotProcess) *Client {
+func NewClient(process Process) *Client {
 	return &Client{
 		process: process,
 	}
