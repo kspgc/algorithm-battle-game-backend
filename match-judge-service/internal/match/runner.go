@@ -1,0 +1,487 @@
+package match
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"match-judge-service/internal/bot"
+	"match-judge-service/internal/sandbox"
+	"match-judge-service/internal/worker"
+)
+
+// MatchError 代表系統層級的對局失敗原因（與玩家判負不同）
+type MatchError struct {
+	Code string
+	Err  error
+}
+
+func (matchErr *MatchError) Error() string {
+	return fmt.Sprintf("%s: %v", matchErr.Code, matchErr.Err)
+}
+
+func (matchErr *MatchError) Unwrap() error {
+	return matchErr.Err
+}
+
+func newMatchError(code string, err error) *MatchError {
+	return &MatchError{
+		Code: code,
+		Err:  err,
+	}
+}
+
+type Runner struct {
+	pool *sandbox.Pool
+}
+
+func NewRunner(pool *sandbox.Pool) *Runner {
+	return &Runner{
+		pool: pool,
+	}
+}
+
+// 對外入口
+func (runner *Runner) RunMatch(
+	ctx context.Context,
+	task worker.MatchTaskMessage,
+) (Replay, error) {
+
+	// 1. 建立這場對局的狀態
+	state := NewMatchState()
+
+	// 2. 建立這場對局的 Replay
+	replay := &Replay{
+		Log: make([][]ActionLog, 0),
+	}
+
+	// 3. 執行對局
+	err := runner.runMatch(
+		ctx,
+		task,
+		state,
+		replay,
+	)
+
+	if err != nil {
+		var matchErr *MatchError
+		if !errors.As(err, &matchErr) {
+			matchErr = newMatchError(worker.MatchResultErrorCodeInternalError, err)
+		}
+		slog.Error(
+			"match failed",
+			"match_id", task.MatchID,
+			"code", matchErr.Code,
+			"error", matchErr.Err,
+		)
+		return Replay{}, matchErr
+	}
+
+	// TODO: 後續處理，例如儲存 Replay、回報 Worker
+
+	return *replay, nil
+}
+
+// 實際對局流程
+func (runner *Runner) runMatch(
+	ctx context.Context,
+	task worker.MatchTaskMessage,
+	state *MatchState,
+	replay *Replay,
+) error {
+
+	// 1. 取得 Sandbox
+	playerOneSandbox, playerTwoSandbox, err :=
+		runner.acquireSandboxes(ctx)
+
+	if err != nil {
+		return newMatchError(worker.MatchResultErrorCodeSandboxAcquireFailed, err)
+	}
+
+	defer runner.pool.Release(playerOneSandbox)
+	defer runner.pool.Release(playerTwoSandbox)
+
+	// 2. 啟動玩家程式
+	playerOne, err := startClient(
+		ctx,
+		playerOneSandbox,
+		task.PlayerOneCode,
+	)
+	if err != nil {
+		return newMatchError(worker.MatchResultErrorCodeBotStartFailed, fmt.Errorf("player one: %w", err))
+	}
+	defer playerOne.Close()
+
+	playerTwo, err := startClient(
+		ctx,
+		playerTwoSandbox,
+		task.PlayerTwoCode,
+	)
+	if err != nil {
+		return newMatchError(worker.MatchResultErrorCodeBotStartFailed, fmt.Errorf("player two: %w", err))
+	}
+	defer playerTwo.Close()
+
+	// 3. 初始化雙方
+	finished, err := initializePlayers(
+		ctx,
+		playerOne,
+		playerTwo,
+		state,
+		replay,
+	)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return newMatchError(worker.MatchResultErrorCodeMatchTimeout, err)
+		}
+		return newMatchError(worker.MatchResultErrorCodeEngineError, err)
+	}
+	if finished {
+		return nil
+	}
+
+	// 4. 執行對局
+	if err := playMatch(
+		ctx,
+		playerOne,
+		playerTwo,
+		state,
+		replay,
+	); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return newMatchError(worker.MatchResultErrorCodeMatchTimeout, err)
+		}
+		return newMatchError(worker.MatchResultErrorCodeEngineError, err)
+	}
+
+	return nil
+}
+
+// 取得兩個 Sandbox
+func (runner *Runner) acquireSandboxes(
+	ctx context.Context,
+) (*sandbox.Sandbox, *sandbox.Sandbox, error) {
+
+	acquireCtx, cancel := context.WithTimeout(
+		ctx,
+		2*time.Second,
+	)
+	defer cancel()
+
+	playerOne, err := runner.pool.Acquire(acquireCtx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	playerTwo, err := runner.pool.Acquire(acquireCtx)
+	if err != nil {
+		runner.pool.Release(playerOne)
+		return nil, nil, err
+	}
+
+	return playerOne, playerTwo, nil
+}
+
+// 啟動玩家程式
+func startClient(
+	ctx context.Context,
+	sandboxInstance *sandbox.Sandbox,
+	code string,
+) (*bot.Client, error) {
+
+	startCtx, cancel := context.WithTimeout(
+		ctx,
+		2*time.Second,
+	)
+	defer cancel()
+
+	process, err := sandboxInstance.StartProcess(
+		startCtx,
+		code,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return bot.NewClient(process), nil
+}
+
+const initialUnitHealth = 3
+
+func oppositeWinner(side PlayerSide) Winner {
+	if side == SideBlue {
+		return WinnerRed
+	}
+	return WinnerBlue
+}
+
+func setForfeitResult(replay *Replay, losingSide PlayerSide, err error) {
+	replay.Result = MatchResult{
+		Winner: oppositeWinner(losingSide),
+		Reason: EndReason(err.Error()),
+	}
+}
+
+// 初始化雙方；若任一方超時或報錯直接判負並回傳 finished = true
+func initializePlayers(
+	ctx context.Context,
+	playerOne *bot.Client,
+	playerTwo *bot.Client,
+	state *MatchState,
+	replay *Replay,
+) (bool, error) {
+	playerOneUnits, err := requestInitialUnits(ctx, playerOne)
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		setForfeitResult(replay, SideBlue, fmt.Errorf("player one init failed: %w", err))
+		return true, nil
+	}
+
+	playerTwoUnits, err := requestInitialUnits(ctx, playerTwo)
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		setForfeitResult(replay, SideRed, fmt.Errorf("player two init failed: %w", err))
+		return true, nil
+	}
+
+	// 3. 使用 state.AddUnit() 建立單位
+	if err := addInitialUnits(state, SideBlue, playerOneUnits); err != nil {
+		return false, fmt.Errorf("add blue units failed: %w", err)
+	}
+	if err := addInitialUnits(state, SideRed, playerTwoUnits); err != nil {
+		return false, fmt.Errorf("add red units failed: %w", err)
+	}
+
+	// 4. 設定 replay.Init
+	replay.Init = InitReplay{
+		Unit: map[PlayerSide][]string{
+			SideBlue: playerOneUnits,
+			SideRed:  playerTwoUnits,
+		},
+	}
+
+	return false, nil
+}
+
+// 依規則建立單方初始單位
+func addInitialUnits(
+	state *MatchState,
+	side PlayerSide,
+	units []string,
+) error {
+	for i, unit := range units {
+		var baseX, twinX, y int
+		switch side {
+		case SideBlue:
+			baseX = 0
+			twinX = 1
+			y = i + 2
+		case SideRed:
+			baseX = 12
+			twinX = 11
+			y = 4 - i
+		default:
+			return fmt.Errorf("invalid player side: %q", side)
+		}
+
+		if unit == "tw" {
+			if err := state.AddUnit(side, unit+"1", Position{X: baseX, Y: y}, initialUnitHealth); err != nil {
+				return err
+			}
+			if err := state.AddUnit(side, unit+"0", Position{X: twinX, Y: y}, initialUnitHealth); err != nil {
+				return err
+			}
+			continue
+		}
+
+		if err := state.AddUnit(side, unit, Position{X: baseX, Y: y}, initialUnitHealth); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// 呼叫 InitRequest 並解析初始單位
+func requestInitialUnits(
+	ctx context.Context,
+	client *bot.Client,
+) ([]string, error) {
+	initCtx, cancel := context.WithTimeout(
+		ctx,
+		2*time.Second,
+	)
+	defer cancel()
+
+	response, err := client.InitRequest(initCtx)
+	if err != nil {
+		return nil, err
+	}
+
+	return parseInitUnits(response)
+}
+
+// 解析並驗證初始單位回應
+func parseInitUnits(response string) ([]string, error) {
+	units := strings.Fields(response)
+	if len(units) != 3 {
+		return nil, fmt.Errorf("expected 3 units, got %d", len(units))
+	}
+
+	seen := make(map[string]struct{}, len(units))
+	for _, unit := range units {
+		if !IsValidUnit(unit) {
+			return nil, fmt.Errorf("invalid unit: %q", unit)
+		}
+		if _, exists := seen[unit]; exists {
+			return nil, fmt.Errorf("duplicate unit: %q", unit)
+		}
+		seen[unit] = struct{}{}
+	}
+
+	return units, nil
+}
+
+const maxMatchTurns = 100
+
+// 執行對局
+func playMatch(
+	ctx context.Context,
+	playerOne *bot.Client,
+	playerTwo *bot.Client,
+	state *MatchState,
+	replay *Replay,
+) error {
+	for turn := 0; turn < maxMatchTurns; turn++ {
+		finished, err := playSideTurn(ctx, SideBlue, playerOne, state, replay)
+		if err != nil {
+			return fmt.Errorf("turn %d blue failed: %w", turn+1, err)
+		}
+		if finished {
+			return nil
+		}
+
+		finished, err = playSideTurn(ctx, SideRed, playerTwo, state, replay)
+		if err != nil {
+			return fmt.Errorf("turn %d red failed: %w", turn+1, err)
+		}
+		if finished {
+			return nil
+		}
+	}
+
+	replay.Result = MatchResult{
+		Winner: WinnerDraw,
+		Reason: EndReasonTurnLimit,
+	}
+
+	return nil
+}
+
+// 執行單方一回合：依 ActionOrder 呼叫該方仍存活的每個角色；對局結束回傳 finished = true
+func playSideTurn(
+	ctx context.Context,
+	side PlayerSide,
+	client *bot.Client,
+	state *MatchState,
+	replay *Replay,
+) (bool, error) {
+	player := &state.UnitB
+	if side == SideRed {
+		player = &state.UnitR
+	}
+
+	for _, unitName := range ActionOrder {
+		unitState, exists := player.Units[unitName]
+		if !exists || unitState.Health <= 0 {
+			continue
+		}
+
+		maxActions := GetUnitMaxActions(unitName)
+		for step := 0; step < maxActions; step++ {
+			if err := requestAndExecuteAction(ctx, side, client, unitName, state, replay); err != nil {
+				if ctx.Err() != nil {
+					return false, ctx.Err()
+				}
+				setForfeitResult(replay, side, fmt.Errorf("unit %s step %d: %w", unitName, step+1, err))
+				return true, nil
+			}
+
+			if winner, won := state.FindGoalWinner(); won {
+				replay.Result = MatchResult{
+					Winner: winner,
+					Reason: EndReasonNormal,
+				}
+				return true, nil
+			}
+		}
+	}
+
+	return false, nil
+}
+
+// 呼叫玩家程式取得單次操作並執行
+func requestAndExecuteAction(
+	ctx context.Context,
+	side PlayerSide,
+	client *bot.Client,
+	unitName string,
+	state *MatchState,
+	replay *Replay,
+) error {
+	var board [][]string
+	if side == SideRed {
+		board = state.FormatRotatedBoard()
+	} else {
+		board = state.FormatBoard()
+	}
+
+	actionCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	response, err := client.ActionRequest(actionCtx, unitName, board)
+	if err != nil {
+		return err
+	}
+
+	actionName, rawDir, err := ParseActionResponse(response)
+	if err != nil {
+		return err
+	}
+
+	dir := NormalizeDirectionForSide(side, rawDir)
+
+	actionFn, err := ResolveAction(unitName, actionName)
+	if err != nil {
+		return err
+	}
+
+	events := make([]ActionLog, 0)
+	extraTicks := make([][]ActionLog, 0)
+	if err := actionFn(ActionContext{
+		State:      state,
+		Side:       side,
+		Unit:       unitName,
+		Dir:        dir,
+		Events:     &events,
+		ExtraTicks: &extraTicks,
+	}); err != nil {
+		return err
+	}
+
+	if len(events) > 0 {
+		replay.Log = append(replay.Log, events)
+	}
+	for _, tick := range extraTicks {
+		replay.Log = append(replay.Log, tick)
+	}
+
+	return nil
+}
