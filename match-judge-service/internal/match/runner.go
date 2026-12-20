@@ -128,6 +128,7 @@ func (runner *Runner) runMatch(
 		return newMatchError(worker.MatchResultErrorCodeBotStartFailed, fmt.Errorf("player two: %w", err))
 	}
 	defer playerTwo.Close()
+	defer captureClientStderr(replay, playerOne, playerTwo)
 
 	// 3. 初始化雙方
 	finished, err := initializePlayers(
@@ -211,6 +212,16 @@ func startClient(
 	}
 
 	return bot.NewClient(process), nil
+}
+
+// 在關閉玩家程式前收集 stderr，避免除錯輸出遺失
+func captureClientStderr(
+	replay *Replay,
+	playerOne *bot.Client,
+	playerTwo *bot.Client,
+) {
+	replay.PlayerOneStderr = playerOne.Stderr()
+	replay.PlayerTwoStderr = playerTwo.Stderr()
 }
 
 const initialUnitHealth = 3

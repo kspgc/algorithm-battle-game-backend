@@ -64,7 +64,9 @@ type MatchResult struct {
 }
 
 type Replay struct {
-	Init   InitReplay    `json:"init"`
-	Log    [][]ActionLog `json:"log"`
-	Result MatchResult   `json:"result"`
+	Init            InitReplay    `json:"init"`
+	Log             [][]ActionLog `json:"log"`
+	Result          MatchResult   `json:"result"`
+	PlayerOneStderr string        `json:"-"`
+	PlayerTwoStderr string        `json:"-"`
 }
