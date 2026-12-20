@@ -285,6 +285,8 @@ func parseInitUnits(response string) ([]string, error) {
 	return units, nil
 }
 
+const maxMatchTurns = 100
+
 // 執行對局
 func playMatch(
 	ctx context.Context,
@@ -293,15 +295,91 @@ func playMatch(
 	state *MatchState,
 	replay *Replay,
 ) error {
+	_ = replay // TODO: 後續補上 replay.Log 與 replay.Result
 
-	// TODO:
-	// 1. 取得雙方行動
-	// 2. 驗證行動是否合法
-	// 3. 執行遊戲規則
-	// 4. 更新 state
-	// 5. 將每回合行動加入 replay.Log
-	// 6. 判斷對局是否結束
-	// 7. 設定 replay.Result
+	for turn := 0; turn < maxMatchTurns; turn++ {
+		if err := playSideTurn(ctx, SideBlue, playerOne, state); err != nil {
+			return fmt.Errorf("turn %d blue failed: %w", turn+1, err)
+		}
+
+		if err := playSideTurn(ctx, SideRed, playerTwo, state); err != nil {
+			return fmt.Errorf("turn %d red failed: %w", turn+1, err)
+		}
+
+		// TODO: 檢查結束條件（先進入對手出生點三格之一、回合上限判平手）
+	}
 
 	return nil
+}
+
+// 執行單方一回合：依 ActionOrder 呼叫該方仍存活的每個角色
+func playSideTurn(
+	ctx context.Context,
+	side PlayerSide,
+	client *bot.Client,
+	state *MatchState,
+) error {
+	player := &state.UnitB
+	if side == SideRed {
+		player = &state.UnitR
+	}
+
+	for _, unitName := range ActionOrder {
+		unitState, exists := player.Units[unitName]
+		if !exists || unitState.Health <= 0 {
+			continue
+		}
+
+		maxActions := GetUnitMaxActions(unitName)
+		for step := 0; step < maxActions; step++ {
+			if err := requestAndExecuteAction(ctx, side, client, unitName, state); err != nil {
+				return fmt.Errorf("unit %s step %d: %w", unitName, step+1, err)
+			}
+		}
+	}
+
+	return nil
+}
+
+// 呼叫玩家程式取得單次操作並執行
+func requestAndExecuteAction(
+	ctx context.Context,
+	side PlayerSide,
+	client *bot.Client,
+	unitName string,
+	state *MatchState,
+) error {
+	var board [][]string
+	if side == SideRed {
+		board = state.FormatRotatedBoard()
+	} else {
+		board = state.FormatBoard()
+	}
+
+	actionCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	response, err := client.ActionRequest(actionCtx, unitName, board)
+	if err != nil {
+		return err
+	}
+
+	actionName, rawDir, err := ParseActionResponse(response)
+	if err != nil {
+		return err
+	}
+
+	dir := NormalizeDirectionForSide(side, rawDir)
+
+	actionFn, err := ResolveAction(unitName, actionName)
+	if err != nil {
+		return err
+	}
+
+	return actionFn(ActionContext{
+		State: state,
+		Side:  side,
+		Unit:  unitName,
+		Dir:   dir,
+	})
 }
