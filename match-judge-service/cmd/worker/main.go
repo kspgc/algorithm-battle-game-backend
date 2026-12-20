@@ -5,9 +5,22 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
+	"time"
 
+	"github.com/docker/docker/client"
+
+	"match-judge-service/internal/match"
+	"match-judge-service/internal/sandbox"
 	"match-judge-service/internal/worker"
+)
+
+const (
+	poolSizeEnvironmentVariable = "JUDGE_POOL_SIZE"
+	defaultPoolSize             = 2
+	poolCloseTimeout            = 10 * time.Second
 )
 
 func main() {
@@ -19,20 +32,79 @@ func main() {
 }
 
 func run(logger *slog.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	workerContext, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	address := worker.RedisAddressFromEnvironment()
-	queue, connectError := worker.NewRedisQueue(ctx, address)
+	queue, connectError := worker.NewRedisQueue(workerContext, address)
 	if connectError != nil {
 		return connectError
 	}
 	defer closeQueue(logger, queue)
-
 	logger.Info("connected to redis", "address", address)
-	<-ctx.Done()
-	logger.Info("shutdown signal received")
-	return nil
+
+	dockerClient, clientError := client.NewClientWithOpts(
+		client.FromEnv,
+		client.WithAPIVersionNegotiation(),
+	)
+	if clientError != nil {
+		return clientError
+	}
+	defer closeDockerClient(logger, dockerClient)
+
+	pool, poolError := sandbox.NewPool(
+		workerContext,
+		dockerClient,
+		sandbox.PythonEnvironment,
+		poolSizeFromEnvironment(),
+	)
+	if poolError != nil {
+		return poolError
+	}
+	defer closePool(logger, pool)
+
+	runner := match.NewRunner(pool)
+	executeMatchTask := func(executeContext context.Context, task worker.MatchTaskMessage) (worker.MatchReport, error) {
+		return executeMatch(executeContext, runner, task)
+	}
+	workerInstance := worker.NewWorker(queue, executeMatchTask, logger)
+
+	logger.Info("match worker started")
+	runError := workerInstance.Run(workerContext)
+	logger.Info("match worker stopped")
+	return runError
+}
+
+// === === === === === === === === === === === === === === === === === === === === === === ===
+// Helpers
+// === === === === === === === === === === === === === === === === === === === === === === ===
+
+func poolSizeFromEnvironment() int {
+	rawValue := strings.TrimSpace(os.Getenv(poolSizeEnvironmentVariable))
+	if rawValue == "" {
+		return defaultPoolSize
+	}
+
+	parsedSize, parseError := strconv.Atoi(rawValue)
+	if parseError != nil || parsedSize < defaultPoolSize {
+		return defaultPoolSize
+	}
+	return parsedSize
+}
+
+func closePool(logger *slog.Logger, pool *sandbox.Pool) {
+	closeContext, cancel := context.WithTimeout(context.Background(), poolCloseTimeout)
+	defer cancel()
+
+	if closeError := pool.Close(closeContext); closeError != nil {
+		logger.Warn("failed to close sandbox pool", "error", closeError)
+	}
+}
+
+func closeDockerClient(logger *slog.Logger, dockerClient *client.Client) {
+	if closeError := dockerClient.Close(); closeError != nil {
+		logger.Warn("failed to close docker client", "error", closeError)
+	}
 }
 
 func closeQueue(logger *slog.Logger, queue *worker.RedisQueue) {
