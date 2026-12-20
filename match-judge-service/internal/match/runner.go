@@ -419,6 +419,17 @@ func playSideTurn(
 			continue
 		}
 
+		if advancePendingSpell(state, UnitID{Side: side, Name: unitName}, replay) {
+			if winner, won := state.FindGoalWinner(); won {
+				replay.Result = MatchResult{
+					Winner: winner,
+					Reason: EndReasonNormal,
+				}
+				return true, nil
+			}
+			continue
+		}
+
 		maxActions := GetUnitMaxActions(unitName)
 		for step := 0; step < maxActions; step++ {
 			if err := requestAndExecuteAction(ctx, side, client, unitName, state, replay); err != nil {
@@ -466,12 +477,10 @@ func requestAndExecuteAction(
 		return err
 	}
 
-	actionName, rawDir, err := ParseActionResponse(response)
+	actionName, args, err := ParseActionResponse(response)
 	if err != nil {
 		return err
 	}
-
-	dir := NormalizeDirectionForSide(side, rawDir)
 
 	actionFn, err := ResolveAction(unitName, actionName)
 	if err != nil {
@@ -484,7 +493,7 @@ func requestAndExecuteAction(
 		State:      state,
 		Side:       side,
 		Unit:       unitName,
-		Dir:        dir,
+		Args:       args,
 		Events:     &events,
 		ExtraTicks: &extraTicks,
 	}); err != nil {

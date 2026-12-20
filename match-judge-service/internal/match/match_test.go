@@ -181,21 +181,21 @@ func TestDefaultMoveAndAttack(t *testing.T) {
 
 	// 非法移動到挖空角落 -> 不執行
 	events := make([]ActionLog, 0)
-	_ = defaultMove(ActionContext{State: state, Side: SideBlue, Unit: "th", Dir: DirectionUp, Events: &events})
+	_ = defaultMove(ActionContext{State: state, Side: SideBlue, Unit: "th", Args: []string{"up"}, Events: &events})
 	if len(events) != 0 || state.UnitB.Units["th"].Pos != (Position{X: 0, Y: 2}) {
 		t.Fatalf("expected illegal move to corner to be no-op")
 	}
 
 	// 合法移動
 	events = nil
-	_ = defaultMove(ActionContext{State: state, Side: SideBlue, Unit: "th", Dir: DirectionRight, Events: &events})
+	_ = defaultMove(ActionContext{State: state, Side: SideBlue, Unit: "th", Args: []string{"right"}, Events: &events})
 	if len(events) != 1 || events[0].Action != ActionMove || state.UnitB.Units["th"].Pos != (Position{X: 1, Y: 2}) {
 		t.Fatalf("unexpected move result: events=%+v pos=%+v", events, state.UnitB.Units["th"].Pos)
 	}
 
 	// 攻擊友軍 -> 扣血 + hurt
 	events = nil
-	_ = defaultAttack(ActionContext{State: state, Side: SideBlue, Unit: "tw1", Dir: DirectionRight, Events: &events})
+	_ = defaultAttack(ActionContext{State: state, Side: SideBlue, Unit: "tw1", Args: []string{"right"}, Events: &events})
 	if state.UnitB.Units["tw0"].Health != 2 {
 		t.Fatalf("expected ally tw0 hp 2, got %d", state.UnitB.Units["tw0"].Health)
 	}
@@ -205,7 +205,7 @@ func TestDefaultMoveAndAttack(t *testing.T) {
 
 	// 擊殺敵軍 -> 只送 attack + die（不送 hurt），且清空棋盤格
 	events = nil
-	_ = defaultAttack(ActionContext{State: state, Side: SideBlue, Unit: "tw0", Dir: DirectionRight, Events: &events})
+	_ = defaultAttack(ActionContext{State: state, Side: SideBlue, Unit: "tw0", Args: []string{"right"}, Events: &events})
 	if state.Board[3][2] != (UnitID{}) {
 		t.Fatalf("expected dead unit cell to be cleared")
 	}
@@ -224,7 +224,7 @@ func TestLaCrossAttack(t *testing.T) {
 	_ = state.AddUnit(SideRed, "la", Position{X: 4, Y: 3}, 3)  // diagonal -> safe
 
 	events := make([]ActionLog, 0)
-	_ = laAttack(ActionContext{State: state, Side: SideBlue, Unit: "la", Dir: DirectionUp, Events: &events})
+	_ = laAttack(ActionContext{State: state, Side: SideBlue, Unit: "la", Args: []string{"up"}, Events: &events})
 
 	if len(events) != 5 {
 		t.Fatalf("expected 5 events (1 attack + 4 hits), got %d: %+v", len(events), events)
@@ -248,7 +248,7 @@ func TestTaPush(t *testing.T) {
 
 	events := make([]ActionLog, 0)
 	extraTicks := make([][]ActionLog, 0)
-	_ = taPush(ActionContext{State: state, Side: SideBlue, Unit: "ta", Dir: DirectionRight, Events: &events, ExtraTicks: &extraTicks})
+	_ = taPush(ActionContext{State: state, Side: SideBlue, Unit: "ta", Args: []string{"right"}, Events: &events, ExtraTicks: &extraTicks})
 
 	if state.UnitR.Units["tw0"].Pos != (Position{X: 5, Y: 3}) {
 		t.Fatalf("expected tw0 pushed to (5,3), got %+v", state.UnitR.Units["tw0"].Pos)
@@ -268,7 +268,7 @@ func TestTaPush(t *testing.T) {
 
 	events = nil
 	extraTicks = nil
-	_ = taPush(ActionContext{State: state2, Side: SideBlue, Unit: "ta", Dir: DirectionRight, Events: &events, ExtraTicks: &extraTicks})
+	_ = taPush(ActionContext{State: state2, Side: SideBlue, Unit: "ta", Args: []string{"right"}, Events: &events, ExtraTicks: &extraTicks})
 	if state2.UnitR.Units["tw0"].Pos != (Position{X: 4, Y: 3}) {
 		t.Fatalf("expected tw0 stopped at (4,3), got %+v", state2.UnitR.Units["tw0"].Pos)
 	}
@@ -283,7 +283,7 @@ func TestTaPush(t *testing.T) {
 
 	events = nil
 	extraTicks = nil
-	_ = taPush(ActionContext{State: state3, Side: SideBlue, Unit: "ta", Dir: DirectionLeft, Events: &events, ExtraTicks: &extraTicks})
+	_ = taPush(ActionContext{State: state3, Side: SideBlue, Unit: "ta", Args: []string{"left"}, Events: &events, ExtraTicks: &extraTicks})
 	if len(events) != 0 || len(extraTicks) != 0 {
 		t.Fatalf("expected blocked first push to be no-op")
 	}
@@ -316,6 +316,122 @@ func TestReplayJSONOmitsStderr(testingObject *testing.T) {
 	}
 	if strings.Contains(string(encoded), "stderr") {
 		testingObject.Fatalf("expected replay json to omit stderr, got %s", encoded)
+	}
+}
+
+func TestPuPull(t *testing.T) {
+	// 距離 3：拉 2 格到面前，拆成 2 個 tick
+	state := NewMatchState()
+	_ = state.AddUnit(SideBlue, "pu", Position{X: 2, Y: 3}, 3)
+	_ = state.AddUnit(SideRed, "th", Position{X: 5, Y: 3}, 3)
+
+	events := make([]ActionLog, 0)
+	extraTicks := make([][]ActionLog, 0)
+	if err := puPull(ActionContext{State: state, Side: SideBlue, Unit: "pu", Args: []string{"right"}, Events: &events, ExtraTicks: &extraTicks}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if state.UnitR.Units["th"].Pos != (Position{X: 3, Y: 3}) {
+		t.Fatalf("expected th pulled to (3,3), got %+v", state.UnitR.Units["th"].Pos)
+	}
+	if len(events) != 2 || events[0].Action != ActionPull || events[1].Action != ActionMove || *events[1].Direct != DirectionLeft {
+		t.Fatalf("unexpected pull tick 1: %+v", events)
+	}
+	if len(extraTicks) != 1 || len(extraTicks[0]) != 1 || extraTicks[0][0].Action != ActionMove {
+		t.Fatalf("unexpected pull tick 2: %+v", extraTicks)
+	}
+
+	// 距離 2：拉 1 格到面前，只有 1 個 tick
+	state2 := NewMatchState()
+	_ = state2.AddUnit(SideBlue, "pu", Position{X: 2, Y: 3}, 3)
+	_ = state2.AddUnit(SideRed, "th", Position{X: 4, Y: 3}, 3)
+
+	events = nil
+	extraTicks = nil
+	if err := puPull(ActionContext{State: state2, Side: SideBlue, Unit: "pu", Args: []string{"right"}, Events: &events, ExtraTicks: &extraTicks}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if state2.UnitR.Units["th"].Pos != (Position{X: 3, Y: 3}) {
+		t.Fatalf("expected th pulled to (3,3), got %+v", state2.UnitR.Units["th"].Pos)
+	}
+	if len(extraTicks) != 0 {
+		t.Fatalf("expected 1 tick for distance-2 pull, got extraTicks=%+v", extraTicks)
+	}
+}
+
+func TestMaExplosion(t *testing.T) {
+	// 正常詠唱 2 回合後引爆 3x3（不分敵我）
+	state := NewMatchState()
+	_ = state.AddUnit(SideBlue, "ma", Position{X: 2, Y: 3}, 3)
+	_ = state.AddUnit(SideRed, "th", Position{X: 11, Y: 3}, 1)
+	_ = state.AddUnit(SideRed, "tw0", Position{X: 12, Y: 2}, 3)
+	_ = state.AddUnit(SideBlue, "tw1", Position{X: 10, Y: 4}, 2)
+	replay := &Replay{Log: make([][]ActionLog, 0)}
+
+	// 紅方若施法需翻轉座標：(0, 3) -> 真實 (12, 3)
+	redPos, err := ParsePositionArg(SideRed, []string{"0", "3"})
+	if err != nil || redPos != (Position{X: 12, Y: 3}) {
+		t.Fatalf("unexpected red normalized pos: %+v err=%v", redPos, err)
+	}
+
+	p1 := bot.NewClient(&mockProcess{responses: []string{
+		"attack up",      // turn 1: tw1
+		"explosion 11 3", // turn 1: ma
+		"attack up",      // turn 2: tw1（ma 詠唱中不呼叫）
+		"attack up",      // turn 3: tw1（ma 倒數歸 0 引爆）
+	}})
+	p2 := bot.NewClient(&repeatingMockProcess{response: "attack up"})
+
+	// Turn 1: ma 施法（RemainingTurns = 2）
+	if finished, err := playSideTurn(context.Background(), SideBlue, p1, state, replay); err != nil || finished {
+		t.Fatalf("turn 1 failed: finished=%v err=%v", finished, err)
+	}
+	if len(replay.Log) != 1 || replay.Log[0][0].Action != ActionExplosion || *replay.Log[0][0].Pos != (Position{X: 11, Y: 3}) {
+		t.Fatalf("unexpected cast log: %+v", replay.Log)
+	}
+
+	// Turn 2: 倒數 2 -> 1，不呼叫 bot，也不引爆
+	if finished, err := playSideTurn(context.Background(), SideBlue, p1, state, replay); err != nil || finished {
+		t.Fatalf("turn 2 failed: finished=%v err=%v", finished, err)
+	}
+	if state.UnitR.Units["th"].Health != 1 {
+		t.Fatalf("spell should not detonate on turn 2")
+	}
+
+	// Turn 3: 倒數 1 -> 0，引爆 3x3（th 死、tw0 與 tw1 扣 1 血）
+	if finished, err := playSideTurn(context.Background(), SideBlue, p1, state, replay); err != nil || finished {
+		t.Fatalf("turn 3 failed: finished=%v err=%v", finished, err)
+	}
+	if state.Board[3][11] != (UnitID{}) {
+		t.Fatalf("expected th killed by explosion")
+	}
+	if state.UnitR.Units["tw0"].Health != 2 || state.UnitB.Units["tw1"].Health != 1 {
+		t.Fatalf("unexpected hp after explosion: tw0=%d tw1=%d", state.UnitR.Units["tw0"].Health, state.UnitB.Units["tw1"].Health)
+	}
+	_ = p2
+
+	// 被移動強制打斷
+	cancelState := NewMatchState()
+	_ = cancelState.AddUnit(SideBlue, "ma", Position{X: 2, Y: 3}, 3)
+	_ = cancelState.AddUnit(SideRed, "ta", Position{X: 1, Y: 3}, 3)
+	castEvents := make([]ActionLog, 0)
+	_ = maExplosion(ActionContext{State: cancelState, Side: SideBlue, Unit: "ma", Args: []string{"10", "3"}, Events: &castEvents})
+	if len(cancelState.PendingSpells) != 1 {
+		t.Fatalf("expected pending spell to exist")
+	}
+	pushEvents := make([]ActionLog, 0)
+	extraTicks := make([][]ActionLog, 0)
+	_ = taPush(ActionContext{State: cancelState, Side: SideRed, Unit: "ta", Args: []string{"left"}, Events: &pushEvents, ExtraTicks: &extraTicks})
+	if len(cancelState.PendingSpells) != 0 {
+		t.Fatalf("expected pending spell canceled when mage moved")
+	}
+	foundCancel := false
+	for _, ev := range pushEvents {
+		if ev.Action == EventCancel && ev.Unit == "ma_b" {
+			foundCancel = true
+		}
+	}
+	if !foundCancel {
+		t.Fatalf("expected cancel event in push tick, got %+v", pushEvents)
 	}
 }
 
