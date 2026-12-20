@@ -32,8 +32,7 @@ const (
 )
 
 type InitReplay struct {
-	First PlayerSide              `json:"first"`
-	Unit  map[PlayerSide][]string `json:"unit"`
+	Unit map[PlayerSide][]string `json:"unit"`
 }
 
 type ActionLog struct {

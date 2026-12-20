@@ -25,8 +25,26 @@ type UnitID struct {
 	Name string
 }
 
+const (
+	BoardRows = 7
+	BoardCols = 13
+)
+
 // 固定 7 列、13 行
-type Board [7][13]UnitID
+type Board [BoardRows][BoardCols]UnitID
+
+// 判定座標是否在合法棋盤範圍內（四個角各挖空兩格）
+func IsValidPosition(pos Position) bool {
+	if pos.X < 0 || pos.X >= BoardCols || pos.Y < 0 || pos.Y >= BoardRows {
+		return false
+	}
+
+	if pos.X == 0 || pos.X == BoardCols-1 {
+		return pos.Y >= 2 && pos.Y <= 4
+	}
+
+	return true
+}
 
 // 一場對局的完整即時狀態
 type MatchState struct {
@@ -54,8 +72,7 @@ func (state *MatchState) AddUnit(
 	pos Position,
 	health int,
 ) error {
-	if pos.X < 0 || pos.X >= 13 ||
-		pos.Y < 0 || pos.Y >= 7 {
+	if !IsValidPosition(pos) {
 		return fmt.Errorf("position out of bounds")
 	}
 

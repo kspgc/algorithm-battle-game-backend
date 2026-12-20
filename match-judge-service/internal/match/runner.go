@@ -197,7 +197,6 @@ func initializePlayers(
 
 	// 4. 設定 replay.Init
 	replay.Init = InitReplay{
-		First: SideBlue,
 		Unit: map[PlayerSide][]string{
 			SideBlue: playerOneUnits,
 			SideRed:  playerTwoUnits,
