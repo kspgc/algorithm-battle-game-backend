@@ -33,7 +33,18 @@ func (pool *Pool) createWarmContainer(ctx context.Context) (*Sandbox, error) {
 		return nil, err
 	}
 
-	return &Sandbox{ID: containerID}, nil
+	return pool.newSandbox(containerID), nil
+}
+
+func (pool *Pool) newSandbox(containerID string) *Sandbox {
+	return &Sandbox{
+		ID:            containerID,
+		client:        pool.client,
+		workingDir:    pool.environment.resolvedWorkingDir(),
+		entryFileName: pool.environment.EntryFileName,
+		sdkFiles:      pool.environment.SDKFiles,
+		runCommand:    pool.environment.RunCommand,
+	}
 }
 
 func (pool *Pool) createContainer(ctx context.Context) (string, error) {
