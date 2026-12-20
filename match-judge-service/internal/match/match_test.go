@@ -403,6 +403,43 @@ func TestMaExplosion(t *testing.T) {
 	}
 }
 
+func TestBoardSpellMarkers(t *testing.T) {
+	state := NewMatchState()
+	_ = state.AddUnit(SideBlue, "th", Position{X: 5, Y: 3}, 3)
+	state.PendingSpells[UnitID{Side: SideBlue, Name: "ma"}] = &PendingSpell{
+		CasterSide:     SideBlue,
+		CasterUnit:     "ma",
+		Center:         Position{X: 5, Y: 3},
+		RemainingTurns: 1,
+	}
+	state.PendingSpells[UnitID{Side: SideRed, Name: "ma"}] = &PendingSpell{
+		CasterSide:     SideRed,
+		CasterUnit:     "ma",
+		Center:         Position{X: 6, Y: 3},
+		RemainingTurns: 2,
+	}
+
+	blueBoard := state.FormatBoard()
+	if blueBoard[3][5] != "th_b_3|e_b_1|e_r_2" {
+		t.Fatalf("expected overlapping marker on unit cell, got %q", blueBoard[3][5])
+	}
+	if blueBoard[2][4] != "#|e_b_1" {
+		t.Fatalf("expected blue spell marker on empty cell, got %q", blueBoard[2][4])
+	}
+	if blueBoard[3][7] != "#|e_r_2" {
+		t.Fatalf("expected red spell marker on empty cell, got %q", blueBoard[3][7])
+	}
+	if blueBoard[0][0] != "#" {
+		t.Fatalf("expected untouched cell '#', got %q", blueBoard[0][0])
+	}
+
+	// 紅方旋轉視角：(5,3) -> (7,3)
+	redBoard := state.FormatRotatedBoard()
+	if redBoard[3][7] != "th_b_3|e_b_1|e_r_2" {
+		t.Fatalf("expected rotated overlapping marker at (7,3), got %q", redBoard[3][7])
+	}
+}
+
 func TestInitializePlayersForfeitAndCancel(t *testing.T) {
 	// 藍方 init 格式錯誤 -> 紅方勝
 	state := NewMatchState()
