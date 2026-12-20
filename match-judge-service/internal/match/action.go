@@ -10,10 +10,17 @@ var ActionOrder = []string{"th", "tw0", "tw1", "la", "ta"}
 
 // 執行操作時傳入的上下文
 type ActionContext struct {
-	State *MatchState
-	Side  PlayerSide
-	Unit  string
-	Dir   Direction
+	State  *MatchState
+	Side   PlayerSide
+	Unit   string
+	Dir    Direction
+	Events *[]ActionLog // 當前時間點（tick）同時發生的事件
+}
+
+func (ctx ActionContext) appendEvent(event ActionLog) {
+	if ctx.Events != nil {
+		*ctx.Events = append(*ctx.Events, event)
+	}
 }
 
 type ActionFunc func(ctx ActionContext) error
@@ -171,6 +178,12 @@ func defaultMove(ctx ActionContext) error {
 		Name: ctx.Unit,
 	}
 
+	ctx.appendEvent(ActionLog{
+		Unit:   formatReplayUnit(ctx.Side, ctx.Unit),
+		Action: ActionMove,
+		Direct: directionPtr(ctx.Dir),
+	})
+
 	return nil
 }
 
@@ -203,12 +216,26 @@ func defaultAttack(ctx ActionContext) error {
 		return nil
 	}
 
+	ctx.appendEvent(ActionLog{
+		Unit:   formatReplayUnit(ctx.Side, ctx.Unit),
+		Action: ActionAttack,
+		Direct: directionPtr(ctx.Dir),
+	})
+
 	targetUnit.Health--
-	// TODO: 發送受傷事件到 replay
+	ctx.appendEvent(ActionLog{
+		Unit:   formatReplayUnit(targetID.Side, targetID.Name),
+		Action: EventHurt,
+		Direct: nil,
+	})
 
 	if targetUnit.Health <= 0 {
 		ctx.State.Board[target.Y][target.X] = UnitID{}
-		// TODO: 發送死亡事件到 replay
+		ctx.appendEvent(ActionLog{
+			Unit:   formatReplayUnit(targetID.Side, targetID.Name),
+			Action: EventDie,
+			Direct: nil,
+		})
 	}
 
 	return nil

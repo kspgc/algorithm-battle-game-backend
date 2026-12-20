@@ -295,14 +295,12 @@ func playMatch(
 	state *MatchState,
 	replay *Replay,
 ) error {
-	_ = replay // TODO: 後續補上 replay.Log 與 replay.Result
-
 	for turn := 0; turn < maxMatchTurns; turn++ {
-		if err := playSideTurn(ctx, SideBlue, playerOne, state); err != nil {
+		if err := playSideTurn(ctx, SideBlue, playerOne, state, replay); err != nil {
 			return fmt.Errorf("turn %d blue failed: %w", turn+1, err)
 		}
 
-		if err := playSideTurn(ctx, SideRed, playerTwo, state); err != nil {
+		if err := playSideTurn(ctx, SideRed, playerTwo, state, replay); err != nil {
 			return fmt.Errorf("turn %d red failed: %w", turn+1, err)
 		}
 
@@ -318,6 +316,7 @@ func playSideTurn(
 	side PlayerSide,
 	client *bot.Client,
 	state *MatchState,
+	replay *Replay,
 ) error {
 	player := &state.UnitB
 	if side == SideRed {
@@ -332,7 +331,7 @@ func playSideTurn(
 
 		maxActions := GetUnitMaxActions(unitName)
 		for step := 0; step < maxActions; step++ {
-			if err := requestAndExecuteAction(ctx, side, client, unitName, state); err != nil {
+			if err := requestAndExecuteAction(ctx, side, client, unitName, state, replay); err != nil {
 				return fmt.Errorf("unit %s step %d: %w", unitName, step+1, err)
 			}
 		}
@@ -348,6 +347,7 @@ func requestAndExecuteAction(
 	client *bot.Client,
 	unitName string,
 	state *MatchState,
+	replay *Replay,
 ) error {
 	var board [][]string
 	if side == SideRed {
@@ -376,10 +376,20 @@ func requestAndExecuteAction(
 		return err
 	}
 
-	return actionFn(ActionContext{
-		State: state,
-		Side:  side,
-		Unit:  unitName,
-		Dir:   dir,
-	})
+	events := make([]ActionLog, 0)
+	if err := actionFn(ActionContext{
+		State:  state,
+		Side:   side,
+		Unit:   unitName,
+		Dir:    dir,
+		Events: &events,
+	}); err != nil {
+		return err
+	}
+
+	if len(events) > 0 {
+		replay.Log = append(replay.Log, events)
+	}
+
+	return nil
 }

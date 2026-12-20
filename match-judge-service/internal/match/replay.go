@@ -31,6 +31,22 @@ const (
 	EndReasonTurnLimit EndReason = "turn_limit"
 )
 
+const (
+	ActionMove   = "move"
+	ActionAttack = "attack"
+	EventHurt    = "hurt"
+	EventDie     = "die"
+)
+
+func formatReplayUnit(side PlayerSide, name string) string {
+	return name + "_" + string(side)
+}
+
+func directionPtr(dir Direction) *Direction {
+	copyDir := dir
+	return &copyDir
+}
+
 type InitReplay struct {
 	Unit map[PlayerSide][]string `json:"unit"`
 }
