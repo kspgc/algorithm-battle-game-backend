@@ -94,14 +94,18 @@ func (runner *Runner) runMatch(
 	defer playerTwo.Close()
 
 	// 3. 初始化雙方
-	if err := initializePlayers(
+	finished, err := initializePlayers(
 		ctx,
 		playerOne,
 		playerTwo,
 		state,
 		replay,
-	); err != nil {
+	)
+	if err != nil {
 		return err
+	}
+	if finished {
+		return nil
 	}
 
 	// 4. 執行對局
@@ -169,30 +173,46 @@ func startClient(
 
 const initialUnitHealth = 3
 
-// 初始化雙方
+func oppositeWinner(side PlayerSide) Winner {
+	if side == SideBlue {
+		return WinnerRed
+	}
+	return WinnerBlue
+}
+
+func setForfeitResult(replay *Replay, losingSide PlayerSide, err error) {
+	replay.Result = MatchResult{
+		Winner: oppositeWinner(losingSide),
+		Reason: EndReason(err.Error()),
+	}
+}
+
+// 初始化雙方；若任一方超時或報錯直接判負並回傳 finished = true
 func initializePlayers(
 	ctx context.Context,
 	playerOne *bot.Client,
 	playerTwo *bot.Client,
 	state *MatchState,
 	replay *Replay,
-) error {
+) (bool, error) {
 	playerOneUnits, err := requestInitialUnits(ctx, playerOne)
 	if err != nil {
-		return fmt.Errorf("player one init failed: %w", err)
+		setForfeitResult(replay, SideBlue, fmt.Errorf("player one init failed: %w", err))
+		return true, nil
 	}
 
 	playerTwoUnits, err := requestInitialUnits(ctx, playerTwo)
 	if err != nil {
-		return fmt.Errorf("player two init failed: %w", err)
+		setForfeitResult(replay, SideRed, fmt.Errorf("player two init failed: %w", err))
+		return true, nil
 	}
 
 	// 3. 使用 state.AddUnit() 建立單位
 	if err := addInitialUnits(state, SideBlue, playerOneUnits); err != nil {
-		return fmt.Errorf("add blue units failed: %w", err)
+		return false, fmt.Errorf("add blue units failed: %w", err)
 	}
 	if err := addInitialUnits(state, SideRed, playerTwoUnits); err != nil {
-		return fmt.Errorf("add red units failed: %w", err)
+		return false, fmt.Errorf("add red units failed: %w", err)
 	}
 
 	// 4. 設定 replay.Init
@@ -203,7 +223,7 @@ func initializePlayers(
 		},
 	}
 
-	return nil
+	return false, nil
 }
 
 // 依規則建立單方初始單位
@@ -296,28 +316,39 @@ func playMatch(
 	replay *Replay,
 ) error {
 	for turn := 0; turn < maxMatchTurns; turn++ {
-		if err := playSideTurn(ctx, SideBlue, playerOne, state, replay); err != nil {
+		finished, err := playSideTurn(ctx, SideBlue, playerOne, state, replay)
+		if err != nil {
 			return fmt.Errorf("turn %d blue failed: %w", turn+1, err)
 		}
-
-		if err := playSideTurn(ctx, SideRed, playerTwo, state, replay); err != nil {
-			return fmt.Errorf("turn %d red failed: %w", turn+1, err)
+		if finished {
+			return nil
 		}
 
-		// TODO: 檢查結束條件（先進入對手出生點三格之一、回合上限判平手）
+		finished, err = playSideTurn(ctx, SideRed, playerTwo, state, replay)
+		if err != nil {
+			return fmt.Errorf("turn %d red failed: %w", turn+1, err)
+		}
+		if finished {
+			return nil
+		}
+	}
+
+	replay.Result = MatchResult{
+		Winner: WinnerDraw,
+		Reason: EndReasonTurnLimit,
 	}
 
 	return nil
 }
 
-// 執行單方一回合：依 ActionOrder 呼叫該方仍存活的每個角色
+// 執行單方一回合：依 ActionOrder 呼叫該方仍存活的每個角色；對局結束回傳 finished = true
 func playSideTurn(
 	ctx context.Context,
 	side PlayerSide,
 	client *bot.Client,
 	state *MatchState,
 	replay *Replay,
-) error {
+) (bool, error) {
 	player := &state.UnitB
 	if side == SideRed {
 		player = &state.UnitR
@@ -332,12 +363,21 @@ func playSideTurn(
 		maxActions := GetUnitMaxActions(unitName)
 		for step := 0; step < maxActions; step++ {
 			if err := requestAndExecuteAction(ctx, side, client, unitName, state, replay); err != nil {
-				return fmt.Errorf("unit %s step %d: %w", unitName, step+1, err)
+				setForfeitResult(replay, side, fmt.Errorf("unit %s step %d: %w", unitName, step+1, err))
+				return true, nil
+			}
+
+			if winner, won := state.FindGoalWinner(); won {
+				replay.Result = MatchResult{
+					Winner: winner,
+					Reason: EndReasonNormal,
+				}
+				return true, nil
 			}
 		}
 	}
 
-	return nil
+	return false, nil
 }
 
 // 呼叫玩家程式取得單次操作並執行
@@ -377,18 +417,23 @@ func requestAndExecuteAction(
 	}
 
 	events := make([]ActionLog, 0)
+	extraTicks := make([][]ActionLog, 0)
 	if err := actionFn(ActionContext{
-		State:  state,
-		Side:   side,
-		Unit:   unitName,
-		Dir:    dir,
-		Events: &events,
+		State:      state,
+		Side:       side,
+		Unit:       unitName,
+		Dir:        dir,
+		Events:     &events,
+		ExtraTicks: &extraTicks,
 	}); err != nil {
 		return err
 	}
 
 	if len(events) > 0 {
 		replay.Log = append(replay.Log, events)
+	}
+	for _, tick := range extraTicks {
+		replay.Log = append(replay.Log, tick)
 	}
 
 	return nil

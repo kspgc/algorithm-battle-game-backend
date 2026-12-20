@@ -46,6 +46,19 @@ func IsValidPosition(pos Position) bool {
 	return true
 }
 
+// 檢查是否有任一方單位進入對手出生點三格之一
+func (state *MatchState) FindGoalWinner() (Winner, bool) {
+	for y := 2; y <= 4; y++ {
+		if cell := state.Board[y][BoardCols-1]; cell.Side == SideBlue {
+			return WinnerBlue, true
+		}
+		if cell := state.Board[y][0]; cell.Side == SideRed {
+			return WinnerRed, true
+		}
+	}
+	return "", false
+}
+
 // 一場對局的完整即時狀態
 type MatchState struct {
 	UnitB PlayerState

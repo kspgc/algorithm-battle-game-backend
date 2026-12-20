@@ -34,6 +34,7 @@ const (
 const (
 	ActionMove   = "move"
 	ActionAttack = "attack"
+	ActionPush   = "push"
 	EventHurt    = "hurt"
 	EventDie     = "die"
 )

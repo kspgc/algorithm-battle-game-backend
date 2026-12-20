@@ -10,16 +10,23 @@ var ActionOrder = []string{"th", "tw0", "tw1", "la", "ta"}
 
 // 執行操作時傳入的上下文
 type ActionContext struct {
-	State  *MatchState
-	Side   PlayerSide
-	Unit   string
-	Dir    Direction
-	Events *[]ActionLog // 當前時間點（tick）同時發生的事件
+	State      *MatchState
+	Side       PlayerSide
+	Unit       string
+	Dir        Direction
+	Events     *[]ActionLog   // 當前時間點（tick）同時發生的事件
+	ExtraTicks *[][]ActionLog // 若操作佔用多個時間點，後續時間點依序放這裡
 }
 
 func (ctx ActionContext) appendEvent(event ActionLog) {
 	if ctx.Events != nil {
 		*ctx.Events = append(*ctx.Events, event)
+	}
+}
+
+func (ctx ActionContext) appendExtraTick(events []ActionLog) {
+	if ctx.ExtraTicks != nil && len(events) > 0 {
+		*ctx.ExtraTicks = append(*ctx.ExtraTicks, events)
 	}
 }
 
@@ -45,8 +52,18 @@ var UnitSpecs = map[string]UnitSpec{
 	},
 	"tw0": {MaxActions: 1},
 	"tw1": {MaxActions: 1},
-	"la":  {MaxActions: 1},
-	"ta":  {MaxActions: 1},
+	"la": {
+		MaxActions: 1,
+		Actions: map[string]ActionFunc{
+			ActionAttack: laAttack,
+		},
+	},
+	"ta": {
+		MaxActions: 1,
+		Actions: map[string]ActionFunc{
+			ActionPush: taPush,
+		},
+	},
 }
 
 // 取得角色每回合可行動次數
@@ -150,40 +167,99 @@ func getPlayerState(state *MatchState, side PlayerSide) *PlayerState {
 	return &state.UnitB
 }
 
-// 預設 move：往指定方向移動一格；目標越界或已有單位（不分敵我）則不執行
-func defaultMove(ctx ActionContext) error {
-	player := getPlayerState(ctx.State, ctx.Side)
-	unit, exists := player.Units[ctx.Unit]
+// 將指定單位往 dir 移動一格；越界或目標格已被佔用回傳 false
+func moveUnit(
+	state *MatchState,
+	side PlayerSide,
+	unitName string,
+	dir Direction,
+	events *[]ActionLog,
+) bool {
+	player := getPlayerState(state, side)
+	unit, exists := player.Units[unitName]
 	if !exists || unit.Health <= 0 {
-		return nil
+		return false
 	}
 
-	offset := DirectionOffset(ctx.Dir)
+	offset := DirectionOffset(dir)
 	target := Position{
 		X: unit.Pos.X + offset.X,
 		Y: unit.Pos.Y + offset.Y,
 	}
 
 	if !IsValidPosition(target) {
-		return nil
+		return false
 	}
-	if ctx.State.Board[target.Y][target.X] != (UnitID{}) {
-		return nil
+	if state.Board[target.Y][target.X] != (UnitID{}) {
+		return false
 	}
 
-	ctx.State.Board[unit.Pos.Y][unit.Pos.X] = UnitID{}
+	state.Board[unit.Pos.Y][unit.Pos.X] = UnitID{}
 	unit.Pos = target
-	ctx.State.Board[target.Y][target.X] = UnitID{
-		Side: ctx.Side,
-		Name: ctx.Unit,
+	state.Board[target.Y][target.X] = UnitID{
+		Side: side,
+		Name: unitName,
 	}
 
-	ctx.appendEvent(ActionLog{
-		Unit:   formatReplayUnit(ctx.Side, ctx.Unit),
-		Action: ActionMove,
-		Direct: directionPtr(ctx.Dir),
-	})
+	if events != nil {
+		*events = append(*events, ActionLog{
+			Unit:   formatReplayUnit(side, unitName),
+			Action: ActionMove,
+			Direct: directionPtr(dir),
+		})
+	}
 
+	return true
+}
+
+// 對指定格子上的單位造成 1 點傷害；未命中回傳 false。死亡只送 die，存活送 hurt。
+func damageUnitAt(
+	state *MatchState,
+	pos Position,
+	events *[]ActionLog,
+) bool {
+	if !IsValidPosition(pos) {
+		return false
+	}
+
+	targetID := state.Board[pos.Y][pos.X]
+	if targetID == (UnitID{}) {
+		return false
+	}
+
+	targetPlayer := getPlayerState(state, targetID.Side)
+	targetUnit, exists := targetPlayer.Units[targetID.Name]
+	if !exists || targetUnit.Health <= 0 {
+		return false
+	}
+
+	targetUnit.Health--
+	if targetUnit.Health <= 0 {
+		state.Board[pos.Y][pos.X] = UnitID{}
+		if events != nil {
+			*events = append(*events, ActionLog{
+				Unit:   formatReplayUnit(targetID.Side, targetID.Name),
+				Action: EventDie,
+				Direct: nil,
+			})
+		}
+		return true
+	}
+
+	if events != nil {
+		*events = append(*events, ActionLog{
+			Unit:   formatReplayUnit(targetID.Side, targetID.Name),
+			Action: EventHurt,
+			Direct: nil,
+		})
+	}
+
+	return true
+}
+
+// 預設 move：往指定方向移動一格；目標越界或已有單位（不分敵我）則不執行
+func defaultMove(ctx ActionContext) error {
+	moveUnit(ctx.State, ctx.Side, ctx.Unit, ctx.Dir, ctx.Events)
 	return nil
 }
 
@@ -201,18 +277,8 @@ func defaultAttack(ctx ActionContext) error {
 		Y: unit.Pos.Y + offset.Y,
 	}
 
-	if !IsValidPosition(target) {
-		return nil
-	}
-
-	targetID := ctx.State.Board[target.Y][target.X]
-	if targetID == (UnitID{}) {
-		return nil
-	}
-
-	targetPlayer := getPlayerState(ctx.State, targetID.Side)
-	targetUnit, exists := targetPlayer.Units[targetID.Name]
-	if !exists || targetUnit.Health <= 0 {
+	hitEvents := make([]ActionLog, 0, 1)
+	if !damageUnitAt(ctx.State, target, &hitEvents) {
 		return nil
 	}
 
@@ -221,21 +287,97 @@ func defaultAttack(ctx ActionContext) error {
 		Action: ActionAttack,
 		Direct: directionPtr(ctx.Dir),
 	})
+	for _, ev := range hitEvents {
+		ctx.appendEvent(ev)
+	}
 
-	targetUnit.Health--
+	return nil
+}
+
+// la 覆寫 attack：攻擊前方四格十字區域（不分敵我）
+//
+//	0 1 0
+//	1 1 1
+//	0 2 0
+func laAttack(ctx ActionContext) error {
+	player := getPlayerState(ctx.State, ctx.Side)
+	unit, exists := player.Units[ctx.Unit]
+	if !exists || unit.Health <= 0 {
+		return nil
+	}
+
+	fwd := DirectionOffset(ctx.Dir)
+	perp := Position{X: fwd.Y, Y: -fwd.X}
+	center := Position{X: unit.Pos.X + fwd.X, Y: unit.Pos.Y + fwd.Y}
+	targets := []Position{
+		center,
+		{X: unit.Pos.X + 2*fwd.X, Y: unit.Pos.Y + 2*fwd.Y},
+		{X: center.X + perp.X, Y: center.Y + perp.Y},
+		{X: center.X - perp.X, Y: center.Y - perp.Y},
+	}
+
+	hitEvents := make([]ActionLog, 0, len(targets))
+	for _, target := range targets {
+		damageUnitAt(ctx.State, target, &hitEvents)
+	}
+	if len(hitEvents) == 0 {
+		return nil
+	}
+
 	ctx.appendEvent(ActionLog{
-		Unit:   formatReplayUnit(targetID.Side, targetID.Name),
-		Action: EventHurt,
-		Direct: nil,
+		Unit:   formatReplayUnit(ctx.Side, ctx.Unit),
+		Action: ActionAttack,
+		Direct: directionPtr(ctx.Dir),
 	})
+	for _, ev := range hitEvents {
+		ctx.appendEvent(ev)
+	}
 
-	if targetUnit.Health <= 0 {
-		ctx.State.Board[target.Y][target.X] = UnitID{}
-		ctx.appendEvent(ActionLog{
-			Unit:   formatReplayUnit(targetID.Side, targetID.Name),
-			Action: EventDie,
-			Direct: nil,
-		})
+	return nil
+}
+
+// ta 專屬 push：將指定方向一格的單位推動兩格，撞牆或撞單位就停止
+// 被推動的單位用 move 處理，兩格拆成兩個時間點（tick）
+func taPush(ctx ActionContext) error {
+	player := getPlayerState(ctx.State, ctx.Side)
+	unit, exists := player.Units[ctx.Unit]
+	if !exists || unit.Health <= 0 {
+		return nil
+	}
+
+	offset := DirectionOffset(ctx.Dir)
+	targetPos := Position{
+		X: unit.Pos.X + offset.X,
+		Y: unit.Pos.Y + offset.Y,
+	}
+	if !IsValidPosition(targetPos) {
+		return nil
+	}
+
+	targetID := ctx.State.Board[targetPos.Y][targetPos.X]
+	if targetID == (UnitID{}) {
+		return nil
+	}
+
+	// 第 1 個時間點：push 與被推單位第 1 格 move 同時發生
+	firstMoveEvents := make([]ActionLog, 0, 1)
+	if !moveUnit(ctx.State, targetID.Side, targetID.Name, ctx.Dir, &firstMoveEvents) {
+		return nil
+	}
+
+	ctx.appendEvent(ActionLog{
+		Unit:   formatReplayUnit(ctx.Side, ctx.Unit),
+		Action: ActionPush,
+		Direct: directionPtr(ctx.Dir),
+	})
+	for _, ev := range firstMoveEvents {
+		ctx.appendEvent(ev)
+	}
+
+	// 第 2 個時間點：被推單位第 2 格 move（若撞牆或撞單位則停止，不補空 tick）
+	secondMoveEvents := make([]ActionLog, 0, 1)
+	if moveUnit(ctx.State, targetID.Side, targetID.Name, ctx.Dir, &secondMoveEvents) {
+		ctx.appendExtraTick(secondMoveEvents)
 	}
 
 	return nil
