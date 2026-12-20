@@ -27,6 +27,10 @@ func (matchErr *MatchError) Unwrap() error {
 	return matchErr.Err
 }
 
+func (matchErr *MatchError) ErrorCode() string {
+	return matchErr.Code
+}
+
 func newMatchError(code string, err error) *MatchError {
 	return &MatchError{
 		Code: code,
