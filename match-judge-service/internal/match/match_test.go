@@ -2,6 +2,7 @@ package match
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ type mockProcess struct {
 	err       error
 	index     int
 	sent      []string
+	stderr    string
 }
 
 func (m *mockProcess) SendLine(payload string) error {
@@ -36,7 +38,7 @@ func (m *mockProcess) ReadLine(ctx context.Context) (string, error) {
 	return resp, nil
 }
 
-func (m *mockProcess) Stderr() string { return "" }
+func (m *mockProcess) Stderr() string { return m.stderr }
 func (m *mockProcess) Close()         {}
 
 type repeatingMockProcess struct {
@@ -284,6 +286,36 @@ func TestTaPush(t *testing.T) {
 	_ = taPush(ActionContext{State: state3, Side: SideBlue, Unit: "ta", Dir: DirectionLeft, Events: &events, ExtraTicks: &extraTicks})
 	if len(events) != 0 || len(extraTicks) != 0 {
 		t.Fatalf("expected blocked first push to be no-op")
+	}
+}
+
+func TestCaptureClientStderr(testingObject *testing.T) {
+	replay := &Replay{}
+	playerOne := bot.NewClient(&mockProcess{stderr: "player one log"})
+	playerTwo := bot.NewClient(&mockProcess{stderr: "player two log"})
+
+	captureClientStderr(replay, playerOne, playerTwo)
+
+	if replay.PlayerOneStderr != "player one log" {
+		testingObject.Fatalf("unexpected player one stderr: %q", replay.PlayerOneStderr)
+	}
+	if replay.PlayerTwoStderr != "player two log" {
+		testingObject.Fatalf("unexpected player two stderr: %q", replay.PlayerTwoStderr)
+	}
+}
+
+func TestReplayJSONOmitsStderr(testingObject *testing.T) {
+	replay := Replay{
+		PlayerOneStderr: "player one log",
+		PlayerTwoStderr: "player two log",
+	}
+
+	encoded, encodeError := json.Marshal(replay)
+	if encodeError != nil {
+		testingObject.Fatalf("json marshal failed: %v", encodeError)
+	}
+	if strings.Contains(string(encoded), "stderr") {
+		testingObject.Fatalf("expected replay json to omit stderr, got %s", encoded)
 	}
 }
 
