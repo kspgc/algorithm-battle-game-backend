@@ -37,8 +37,24 @@ func buildMatchReport(
 
 	winner := translateWinner(replay.Result.Winner)
 	terminationReason := string(replay.Result.Reason)
-	firstGame := buildGameOutcome(1, worker.PlayerSideOne, winner, terminationReason, encodedReplay)
-	secondGame := buildGameOutcome(2, worker.PlayerSideTwo, winner, terminationReason, encodedReplay)
+	firstGame := buildGameOutcome(
+		1,
+		worker.PlayerSideOne,
+		winner,
+		terminationReason,
+		encodedReplay,
+		replay.PlayerOneStderr,
+		replay.PlayerTwoStderr,
+	)
+	secondGame := buildGameOutcome(
+		2,
+		worker.PlayerSideTwo,
+		winner,
+		terminationReason,
+		encodedReplay,
+		replay.PlayerOneStderr,
+		replay.PlayerTwoStderr,
+	)
 
 	playerOneTotalScore := firstGame.PlayerOneScore + secondGame.PlayerOneScore
 	playerTwoTotalScore := firstGame.PlayerTwoScore + secondGame.PlayerTwoScore
@@ -63,6 +79,8 @@ func buildGameOutcome(
 	winner worker.PlayerSide,
 	terminationReason string,
 	encodedReplay json.RawMessage,
+	playerOneStderr string,
+	playerTwoStderr string,
 ) worker.GameOutcome {
 	playerOneScore, playerTwoScore := scoreForWinner(winner)
 	return worker.GameOutcome{
@@ -73,6 +91,8 @@ func buildGameOutcome(
 		PlayerTwoScore:    playerTwoScore,
 		TerminationReason: terminationReason,
 		ReplayFrames:      []json.RawMessage{encodedReplay},
+		PlayerOneStderr:   playerOneStderr,
+		PlayerTwoStderr:   playerTwoStderr,
 	}
 }
 
