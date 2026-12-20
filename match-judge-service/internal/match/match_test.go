@@ -2,6 +2,7 @@ package match
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ type mockProcess struct {
 	err       error
 	index     int
 	sent      []string
+	stderr    string
 }
 
 func (m *mockProcess) SendLine(payload string) error {
@@ -36,7 +38,7 @@ func (m *mockProcess) ReadLine(ctx context.Context) (string, error) {
 	return resp, nil
 }
 
-func (m *mockProcess) Stderr() string { return "" }
+func (m *mockProcess) Stderr() string { return m.stderr }
 func (m *mockProcess) Close()         {}
 
 type repeatingMockProcess struct {
@@ -287,6 +289,36 @@ func TestTaPush(t *testing.T) {
 	}
 }
 
+func TestCaptureClientStderr(testingObject *testing.T) {
+	replay := &Replay{}
+	playerOne := bot.NewClient(&mockProcess{stderr: "player one log"})
+	playerTwo := bot.NewClient(&mockProcess{stderr: "player two log"})
+
+	captureClientStderr(replay, playerOne, playerTwo)
+
+	if replay.PlayerOneStderr != "player one log" {
+		testingObject.Fatalf("unexpected player one stderr: %q", replay.PlayerOneStderr)
+	}
+	if replay.PlayerTwoStderr != "player two log" {
+		testingObject.Fatalf("unexpected player two stderr: %q", replay.PlayerTwoStderr)
+	}
+}
+
+func TestReplayJSONOmitsStderr(testingObject *testing.T) {
+	replay := Replay{
+		PlayerOneStderr: "player one log",
+		PlayerTwoStderr: "player two log",
+	}
+
+	encoded, encodeError := json.Marshal(replay)
+	if encodeError != nil {
+		testingObject.Fatalf("json marshal failed: %v", encodeError)
+	}
+	if strings.Contains(string(encoded), "stderr") {
+		testingObject.Fatalf("expected replay json to omit stderr, got %s", encoded)
+	}
+}
+
 func TestPuPull(t *testing.T) {
 	// 距離 3：拉 2 格到面前，拆成 2 個 tick
 	state := NewMatchState()
@@ -342,10 +374,10 @@ func TestMaExplosion(t *testing.T) {
 	}
 
 	p1 := bot.NewClient(&mockProcess{responses: []string{
-		"attack up",       // turn 1: tw1
-		"explosion 11 3",  // turn 1: ma
-		"attack up",       // turn 2: tw1（ma 詠唱中不呼叫）
-		"attack up",       // turn 3: tw1（ma 倒數歸 0 引爆）
+		"attack up",      // turn 1: tw1
+		"explosion 11 3", // turn 1: ma
+		"attack up",      // turn 2: tw1（ma 詠唱中不呼叫）
+		"attack up",      // turn 3: tw1（ma 倒數歸 0 引爆）
 	}})
 	p2 := bot.NewClient(&repeatingMockProcess{response: "attack up"})
 
