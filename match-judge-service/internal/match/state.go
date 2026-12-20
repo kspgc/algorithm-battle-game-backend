@@ -90,3 +90,50 @@ func (state *MatchState) AddUnit(
 
 	return nil
 }
+
+// 格式化單一格子：空格回傳 "#"，有單位回傳 "角色_陣營_剩餘血量"
+func (state *MatchState) formatCell(cell UnitID) string {
+	if cell == (UnitID{}) {
+		return "#"
+	}
+
+	player := &state.UnitB
+	if cell.Side == SideRed {
+		player = &state.UnitR
+	}
+
+	unit := player.Units[cell.Name]
+	return fmt.Sprintf("%s_%s_%d", cell.Name, cell.Side, unit.Health)
+}
+
+// 輸出藍方視角（原始方向）的 7x13 棋盤
+func (state *MatchState) FormatBoard() [][]string {
+	rows := len(state.Board)
+	cols := len(state.Board[0])
+	board := make([][]string, rows)
+
+	for y := 0; y < rows; y++ {
+		board[y] = make([]string, cols)
+		for x := 0; x < cols; x++ {
+			board[y][x] = state.formatCell(state.Board[y][x])
+		}
+	}
+
+	return board
+}
+
+// 輸出紅方視角（順時針旋轉 180 度）的 7x13 棋盤
+func (state *MatchState) FormatRotatedBoard() [][]string {
+	rows := len(state.Board)
+	cols := len(state.Board[0])
+	board := make([][]string, rows)
+
+	for y := 0; y < rows; y++ {
+		board[y] = make([]string, cols)
+		for x := 0; x < cols; x++ {
+			board[y][x] = state.formatCell(state.Board[rows-1-y][cols-1-x])
+		}
+	}
+
+	return board
+}

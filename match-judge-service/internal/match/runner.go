@@ -167,6 +167,8 @@ func startClient(
 	return bot.NewClient(process), nil
 }
 
+const initialUnitHealth = 3
+
 // 初始化雙方
 func initializePlayers(
 	ctx context.Context,
@@ -185,11 +187,61 @@ func initializePlayers(
 		return fmt.Errorf("player two init failed: %w", err)
 	}
 
-	// TODO:
 	// 3. 使用 state.AddUnit() 建立單位
+	if err := addInitialUnits(state, SideBlue, playerOneUnits); err != nil {
+		return fmt.Errorf("add blue units failed: %w", err)
+	}
+	if err := addInitialUnits(state, SideRed, playerTwoUnits); err != nil {
+		return fmt.Errorf("add red units failed: %w", err)
+	}
+
 	// 4. 設定 replay.Init
-	_ = playerOneUnits
-	_ = playerTwoUnits
+	replay.Init = InitReplay{
+		First: SideBlue,
+		Unit: map[PlayerSide][]string{
+			SideBlue: playerOneUnits,
+			SideRed:  playerTwoUnits,
+		},
+	}
+
+	return nil
+}
+
+// 依規則建立單方初始單位
+func addInitialUnits(
+	state *MatchState,
+	side PlayerSide,
+	units []string,
+) error {
+	for i, unit := range units {
+		var baseX, twinX, y int
+		switch side {
+		case SideBlue:
+			baseX = 0
+			twinX = 1
+			y = i + 2
+		case SideRed:
+			baseX = 12
+			twinX = 11
+			y = 4 - i
+		default:
+			return fmt.Errorf("invalid player side: %q", side)
+		}
+
+		if unit == "tw" {
+			if err := state.AddUnit(side, unit+"1", Position{X: baseX, Y: y}, initialUnitHealth); err != nil {
+				return err
+			}
+			if err := state.AddUnit(side, unit+"0", Position{X: twinX, Y: y}, initialUnitHealth); err != nil {
+				return err
+			}
+			continue
+		}
+
+		if err := state.AddUnit(side, unit, Position{X: baseX, Y: y}, initialUnitHealth); err != nil {
+			return err
+		}
+	}
 
 	return nil
 }
