@@ -59,11 +59,20 @@ func (state *MatchState) FindGoalWinner() (Winner, bool) {
 	return "", false
 }
 
+// 延遲引爆的法術狀態（例如法師的 explosion）
+type PendingSpell struct {
+	CasterSide     PlayerSide
+	CasterUnit     string
+	Center         Position
+	RemainingTurns int
+}
+
 // 一場對局的完整即時狀態
 type MatchState struct {
-	UnitB PlayerState
-	UnitR PlayerState
-	Board Board
+	UnitB         PlayerState
+	UnitR         PlayerState
+	Board         Board
+	PendingSpells map[UnitID]*PendingSpell
 }
 
 // 建立新的對局狀態
@@ -75,6 +84,7 @@ func NewMatchState() *MatchState {
 		UnitR: PlayerState{
 			Units: make(map[string]*UnitState),
 		},
+		PendingSpells: make(map[UnitID]*PendingSpell),
 	}
 }
 
