@@ -2,6 +2,8 @@ package match
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"match-judge-service/internal/bot"
@@ -173,14 +175,63 @@ func initializePlayers(
 	state *MatchState,
 	replay *Replay,
 ) error {
+	playerOneUnits, err := requestInitialUnits(ctx, playerOne)
+	if err != nil {
+		return fmt.Errorf("player one init failed: %w", err)
+	}
+
+	playerTwoUnits, err := requestInitialUnits(ctx, playerTwo)
+	if err != nil {
+		return fmt.Errorf("player two init failed: %w", err)
+	}
 
 	// TODO:
-	// 1. 呼叫雙方 InitRequest
-	// 2. 解析雙方回傳的單位資料
 	// 3. 使用 state.AddUnit() 建立單位
 	// 4. 設定 replay.Init
+	_ = playerOneUnits
+	_ = playerTwoUnits
 
 	return nil
+}
+
+// 呼叫 InitRequest 並解析初始單位
+func requestInitialUnits(
+	ctx context.Context,
+	client *bot.Client,
+) ([]string, error) {
+	initCtx, cancel := context.WithTimeout(
+		ctx,
+		2*time.Second,
+	)
+	defer cancel()
+
+	response, err := client.InitRequest(initCtx)
+	if err != nil {
+		return nil, err
+	}
+
+	return parseInitUnits(response)
+}
+
+// 解析並驗證初始單位回應
+func parseInitUnits(response string) ([]string, error) {
+	units := strings.Fields(response)
+	if len(units) != 3 {
+		return nil, fmt.Errorf("expected 3 units, got %d", len(units))
+	}
+
+	seen := make(map[string]struct{}, len(units))
+	for _, unit := range units {
+		if !IsValidUnit(unit) {
+			return nil, fmt.Errorf("invalid unit: %q", unit)
+		}
+		if _, exists := seen[unit]; exists {
+			return nil, fmt.Errorf("duplicate unit: %q", unit)
+		}
+		seen[unit] = struct{}{}
+	}
+
+	return units, nil
 }
 
 // 執行對局
