@@ -4,19 +4,17 @@ import (
 	"reflect"
 	"testing"
 	"time"
-
-	"match-judge-service/internal/judge"
 )
 
 func TestEncodeMatchResult(testingObject *testing.T) {
 	fixedTimestamp := time.Date(2026, 12, 15, 12, 0, 5, 0, time.UTC)
-	sampleReport := judge.MatchReport{
+	sampleReport := MatchReport{
 		MatchID:             "match-1",
 		Seed:                42,
-		Winner:              judge.PlayerSideOne,
+		Winner:              PlayerSideOne,
 		PlayerOneTotalScore: 2,
 		PlayerTwoTotalScore: 1,
-		Games:               []judge.GameOutcome{},
+		Games:               []GameOutcome{},
 	}
 
 	testCases := []struct {
@@ -72,20 +70,20 @@ func TestEncodeMatchResult(testingObject *testing.T) {
 }
 
 func TestMatchResultConstructors(testingObject *testing.T) {
-	sampleReport := judge.MatchReport{
+	sampleReport := MatchReport{
 		MatchID:             "match-1",
 		Seed:                42,
-		Winner:              judge.PlayerSideDraw,
+		Winner:              PlayerSideDraw,
 		PlayerOneTotalScore: 1,
 		PlayerTwoTotalScore: 1,
-		Games:               []judge.GameOutcome{},
+		Games:               []GameOutcome{},
 	}
 
 	testCases := []struct {
 		name                 string
 		buildMessage         func() MatchResultMessage
 		expectedStatus       MatchResultStatus
-		expectedReport       *judge.MatchReport
+		expectedReport       *MatchReport
 		expectedErrorCode    string
 		expectedErrorMessage string
 	}{
@@ -126,7 +124,7 @@ func TestMatchResultConstructors(testingObject *testing.T) {
 	}
 }
 
-func assertMatchResultReport(testingObject *testing.T, expectedReport *judge.MatchReport, actualReport *judge.MatchReport) {
+func assertMatchResultReport(testingObject *testing.T, expectedReport *MatchReport, actualReport *MatchReport) {
 	if expectedReport == nil {
 		if actualReport != nil {
 			testingObject.Fatalf("expected nil report, got %+v", actualReport)
