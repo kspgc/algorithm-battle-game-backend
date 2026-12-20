@@ -135,12 +135,81 @@ func DirectionOffset(dir Direction) Position {
 	}
 }
 
-// TODO: 實作預設 move 功能
+// 取得指定陣營的 PlayerState
+func getPlayerState(state *MatchState, side PlayerSide) *PlayerState {
+	if side == SideRed {
+		return &state.UnitR
+	}
+	return &state.UnitB
+}
+
+// 預設 move：往指定方向移動一格；目標越界或已有單位（不分敵我）則不執行
 func defaultMove(ctx ActionContext) error {
+	player := getPlayerState(ctx.State, ctx.Side)
+	unit, exists := player.Units[ctx.Unit]
+	if !exists || unit.Health <= 0 {
+		return nil
+	}
+
+	offset := DirectionOffset(ctx.Dir)
+	target := Position{
+		X: unit.Pos.X + offset.X,
+		Y: unit.Pos.Y + offset.Y,
+	}
+
+	if !IsValidPosition(target) {
+		return nil
+	}
+	if ctx.State.Board[target.Y][target.X] != (UnitID{}) {
+		return nil
+	}
+
+	ctx.State.Board[unit.Pos.Y][unit.Pos.X] = UnitID{}
+	unit.Pos = target
+	ctx.State.Board[target.Y][target.X] = UnitID{
+		Side: ctx.Side,
+		Name: ctx.Unit,
+	}
+
 	return nil
 }
 
-// TODO: 實作預設 attack 功能
+// 預設 attack：往指定方向攻擊一格，不分敵我扣 1 點血；目標越界或空格則不執行
 func defaultAttack(ctx ActionContext) error {
+	player := getPlayerState(ctx.State, ctx.Side)
+	unit, exists := player.Units[ctx.Unit]
+	if !exists || unit.Health <= 0 {
+		return nil
+	}
+
+	offset := DirectionOffset(ctx.Dir)
+	target := Position{
+		X: unit.Pos.X + offset.X,
+		Y: unit.Pos.Y + offset.Y,
+	}
+
+	if !IsValidPosition(target) {
+		return nil
+	}
+
+	targetID := ctx.State.Board[target.Y][target.X]
+	if targetID == (UnitID{}) {
+		return nil
+	}
+
+	targetPlayer := getPlayerState(ctx.State, targetID.Side)
+	targetUnit, exists := targetPlayer.Units[targetID.Name]
+	if !exists || targetUnit.Health <= 0 {
+		return nil
+	}
+
+	targetUnit.Health--
+	// TODO: 發送受傷事件到 replay
+
+	if targetUnit.Health <= 0 {
+		ctx.State.Board[target.Y][target.X] = UnitID{}
+		// TODO: 發送死亡事件到 replay
+	}
+
 	return nil
 }
