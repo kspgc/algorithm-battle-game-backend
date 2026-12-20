@@ -2,7 +2,9 @@ package match
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -10,6 +12,27 @@ import (
 	"match-judge-service/internal/sandbox"
 	"match-judge-service/internal/worker"
 )
+
+// MatchError 代表系統層級的對局失敗原因（與玩家判負不同）
+type MatchError struct {
+	Code string
+	Err  error
+}
+
+func (matchErr *MatchError) Error() string {
+	return fmt.Sprintf("%s: %v", matchErr.Code, matchErr.Err)
+}
+
+func (matchErr *MatchError) Unwrap() error {
+	return matchErr.Err
+}
+
+func newMatchError(code string, err error) *MatchError {
+	return &MatchError{
+		Code: code,
+		Err:  err,
+	}
+}
 
 type Runner struct {
 	pool *sandbox.Pool
@@ -44,8 +67,17 @@ func (runner *Runner) RunMatch(
 	)
 
 	if err != nil {
-		// TODO: 記錄錯誤、分類失敗原因
-		return Replay{}, err
+		var matchErr *MatchError
+		if !errors.As(err, &matchErr) {
+			matchErr = newMatchError(worker.MatchResultErrorCodeInternalError, err)
+		}
+		slog.Error(
+			"match failed",
+			"match_id", task.MatchID,
+			"code", matchErr.Code,
+			"error", matchErr.Err,
+		)
+		return Replay{}, matchErr
 	}
 
 	// TODO: 後續處理，例如儲存 Replay、回報 Worker
@@ -66,7 +98,7 @@ func (runner *Runner) runMatch(
 		runner.acquireSandboxes(ctx)
 
 	if err != nil {
-		return err
+		return newMatchError(worker.MatchResultErrorCodeSandboxAcquireFailed, err)
 	}
 
 	defer runner.pool.Release(playerOneSandbox)
@@ -79,7 +111,7 @@ func (runner *Runner) runMatch(
 		task.PlayerOneCode,
 	)
 	if err != nil {
-		return err
+		return newMatchError(worker.MatchResultErrorCodeBotStartFailed, fmt.Errorf("player one: %w", err))
 	}
 	defer playerOne.Close()
 
@@ -89,7 +121,7 @@ func (runner *Runner) runMatch(
 		task.PlayerTwoCode,
 	)
 	if err != nil {
-		return err
+		return newMatchError(worker.MatchResultErrorCodeBotStartFailed, fmt.Errorf("player two: %w", err))
 	}
 	defer playerTwo.Close()
 
@@ -102,7 +134,10 @@ func (runner *Runner) runMatch(
 		replay,
 	)
 	if err != nil {
-		return err
+		if errors.Is(err, context.DeadlineExceeded) {
+			return newMatchError(worker.MatchResultErrorCodeMatchTimeout, err)
+		}
+		return newMatchError(worker.MatchResultErrorCodeEngineError, err)
 	}
 	if finished {
 		return nil
@@ -116,7 +151,10 @@ func (runner *Runner) runMatch(
 		state,
 		replay,
 	); err != nil {
-		return err
+		if errors.Is(err, context.DeadlineExceeded) {
+			return newMatchError(worker.MatchResultErrorCodeMatchTimeout, err)
+		}
+		return newMatchError(worker.MatchResultErrorCodeEngineError, err)
 	}
 
 	return nil
@@ -197,12 +235,18 @@ func initializePlayers(
 ) (bool, error) {
 	playerOneUnits, err := requestInitialUnits(ctx, playerOne)
 	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
 		setForfeitResult(replay, SideBlue, fmt.Errorf("player one init failed: %w", err))
 		return true, nil
 	}
 
 	playerTwoUnits, err := requestInitialUnits(ctx, playerTwo)
 	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
 		setForfeitResult(replay, SideRed, fmt.Errorf("player two init failed: %w", err))
 		return true, nil
 	}
@@ -363,6 +407,9 @@ func playSideTurn(
 		maxActions := GetUnitMaxActions(unitName)
 		for step := 0; step < maxActions; step++ {
 			if err := requestAndExecuteAction(ctx, side, client, unitName, state, replay); err != nil {
+				if ctx.Err() != nil {
+					return false, ctx.Err()
+				}
 				setForfeitResult(replay, side, fmt.Errorf("unit %s step %d: %w", unitName, step+1, err))
 				return true, nil
 			}
