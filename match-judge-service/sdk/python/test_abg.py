@@ -1,3 +1,4 @@
+import heapq
 import io
 import sys
 import unittest
@@ -75,6 +76,15 @@ class PositionTest(unittest.TestCase):
         self.assertFalse(Position(0, 1).is_valid())
         self.assertFalse(Position(12, 5).is_valid())
         self.assertTrue(Position(6, 0).is_valid())
+
+    def test_is_orderable_and_usable_in_heapq(self):
+        self.assertLess(Position(1, 2), Position(2, 0))
+        heap = [Position(2, 0), Position(1, 2), Position(1, 1)]
+        heapq.heapify(heap)
+        self.assertEqual(
+            [heapq.heappop(heap) for _ in range(len(heap))],
+            [Position(1, 1), Position(1, 2), Position(2, 0)],
+        )
 
 
 class ActionTest(unittest.TestCase):
