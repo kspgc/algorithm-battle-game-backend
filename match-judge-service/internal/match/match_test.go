@@ -158,8 +158,14 @@ func TestResolveAction(t *testing.T) {
 	if _, err := ResolveAction("th", ActionMove); err != nil {
 		t.Errorf("th should allow move: %v", err)
 	}
+	if _, err := ResolveAction("th", ActionPass); err != nil {
+		t.Errorf("th should allow pass: %v", err)
+	}
 	if _, err := ResolveAction("th", ActionAttack); err == nil {
 		t.Errorf("th should disallow attack")
+	}
+	if _, err := ResolveAction("tw0", ActionPass); err != nil {
+		t.Errorf("tw0 should allow pass: %v", err)
 	}
 	if _, err := ResolveAction("tw0", ActionAttack); err != nil {
 		t.Errorf("tw0 should allow attack: %v", err)
@@ -191,6 +197,18 @@ func TestDefaultMoveAndAttack(t *testing.T) {
 	_ = defaultMove(ActionContext{State: state, Side: SideBlue, Unit: "th", Args: []string{"right"}, Events: &events})
 	if len(events) != 1 || events[0].Action != ActionMove || state.UnitB.Units["th"].Pos != (Position{X: 1, Y: 2}) {
 		t.Fatalf("unexpected move result: events=%+v pos=%+v", events, state.UnitB.Units["th"].Pos)
+	}
+
+	// pass：不執行任何移動與事件；帶額外參數回傳錯誤
+	events = nil
+	if err := defaultPass(ActionContext{State: state, Side: SideBlue, Unit: "th", Args: nil, Events: &events}); err != nil {
+		t.Fatalf("unexpected pass error: %v", err)
+	}
+	if len(events) != 0 || state.UnitB.Units["th"].Pos != (Position{X: 1, Y: 2}) {
+		t.Fatalf("expected pass to be no-op")
+	}
+	if err := defaultPass(ActionContext{State: state, Side: SideBlue, Unit: "th", Args: []string{"up"}, Events: &events}); err == nil {
+		t.Fatalf("expected error when pass has extra args")
 	}
 
 	// 攻擊友軍 -> 扣血 + hurt
@@ -432,6 +450,43 @@ func TestMaExplosion(t *testing.T) {
 	}
 	if !foundCancel {
 		t.Fatalf("expected cancel event in push tick, got %+v", pushEvents)
+	}
+}
+
+func TestBoardSpellMarkers(t *testing.T) {
+	state := NewMatchState()
+	_ = state.AddUnit(SideBlue, "th", Position{X: 5, Y: 3}, 3)
+	state.PendingSpells[UnitID{Side: SideBlue, Name: "ma"}] = &PendingSpell{
+		CasterSide:     SideBlue,
+		CasterUnit:     "ma",
+		Center:         Position{X: 5, Y: 3},
+		RemainingTurns: 1,
+	}
+	state.PendingSpells[UnitID{Side: SideRed, Name: "ma"}] = &PendingSpell{
+		CasterSide:     SideRed,
+		CasterUnit:     "ma",
+		Center:         Position{X: 6, Y: 3},
+		RemainingTurns: 2,
+	}
+
+	blueBoard := state.FormatBoard()
+	if blueBoard[3][5] != "th_b_3|e_b_1|e_r_2" {
+		t.Fatalf("expected overlapping marker on unit cell, got %q", blueBoard[3][5])
+	}
+	if blueBoard[2][4] != "#|e_b_1" {
+		t.Fatalf("expected blue spell marker on empty cell, got %q", blueBoard[2][4])
+	}
+	if blueBoard[3][7] != "#|e_r_2" {
+		t.Fatalf("expected red spell marker on empty cell, got %q", blueBoard[3][7])
+	}
+	if blueBoard[0][0] != "#" {
+		t.Fatalf("expected untouched cell '#', got %q", blueBoard[0][0])
+	}
+
+	// 紅方旋轉視角：(5,3) -> (7,3)
+	redBoard := state.FormatRotatedBoard()
+	if redBoard[3][7] != "th_b_3|e_b_1|e_r_2" {
+		t.Fatalf("expected rotated overlapping marker at (7,3), got %q", redBoard[3][7])
 	}
 }
 

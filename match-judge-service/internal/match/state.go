@@ -1,6 +1,10 @@
 package match
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
 
 // 棋盤座標
 type Position struct {
@@ -131,19 +135,44 @@ func (state *MatchState) AddUnit(
 	return nil
 }
 
-// 格式化單一格子：空格回傳 "#"，有單位回傳 "角色_陣營_剩餘血量"
-func (state *MatchState) formatCell(cell UnitID) string {
-	if cell == (UnitID{}) {
-		return "#"
+// 取得覆蓋指定真實座標的所有倒數中法術標記（排序保證順序固定，如 e_b_1|e_r_2）
+func (state *MatchState) spellMarkersAt(pos Position) []string {
+	if len(state.PendingSpells) == 0 {
+		return nil
 	}
 
-	player := &state.UnitB
-	if cell.Side == SideRed {
-		player = &state.UnitR
+	var markers []string
+	for _, spell := range state.PendingSpells {
+		dx := pos.X - spell.Center.X
+		dy := pos.Y - spell.Center.Y
+		if dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1 {
+			markers = append(markers, fmt.Sprintf("e_%s_%d", spell.CasterSide, spell.RemainingTurns))
+		}
+	}
+	if len(markers) > 1 {
+		sort.Strings(markers)
+	}
+	return markers
+}
+
+// 格式化單一真實座標格子：空格為 "#"，有單位為 "角色_陣營_血量"，有法術則接 "|e_<陣營>_<倒數>"
+func (state *MatchState) formatCellAt(pos Position) string {
+	cell := state.Board[pos.Y][pos.X]
+	base := "#"
+	if cell != (UnitID{}) {
+		player := &state.UnitB
+		if cell.Side == SideRed {
+			player = &state.UnitR
+		}
+		unit := player.Units[cell.Name]
+		base = fmt.Sprintf("%s_%s_%d", cell.Name, cell.Side, unit.Health)
 	}
 
-	unit := player.Units[cell.Name]
-	return fmt.Sprintf("%s_%s_%d", cell.Name, cell.Side, unit.Health)
+	markers := state.spellMarkersAt(pos)
+	if len(markers) == 0 {
+		return base
+	}
+	return base + "|" + strings.Join(markers, "|")
 }
 
 // 輸出藍方視角（原始方向）的 7x13 棋盤
@@ -155,7 +184,7 @@ func (state *MatchState) FormatBoard() [][]string {
 	for y := 0; y < rows; y++ {
 		board[y] = make([]string, cols)
 		for x := 0; x < cols; x++ {
-			board[y][x] = state.formatCell(state.Board[y][x])
+			board[y][x] = state.formatCellAt(Position{X: x, Y: y})
 		}
 	}
 
@@ -171,7 +200,7 @@ func (state *MatchState) FormatRotatedBoard() [][]string {
 	for y := 0; y < rows; y++ {
 		board[y] = make([]string, cols)
 		for x := 0; x < cols; x++ {
-			board[y][x] = state.formatCell(state.Board[rows-1-y][cols-1-x])
+			board[y][x] = state.formatCellAt(Position{X: cols - 1 - x, Y: rows - 1 - y})
 		}
 	}
 

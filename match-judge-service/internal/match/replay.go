@@ -34,6 +34,7 @@ const (
 const (
 	ActionMove      = "move"
 	ActionAttack    = "attack"
+	ActionPass      = "pass"
 	ActionPush      = "push"
 	ActionPull      = "pull"
 	ActionExplosion = "explosion"

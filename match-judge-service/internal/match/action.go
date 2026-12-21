@@ -37,6 +37,7 @@ type ActionFunc func(ctx ActionContext) error
 var DefaultActions = map[string]ActionFunc{
 	ActionMove:   defaultMove,
 	ActionAttack: defaultAttack,
+	ActionPass:   defaultPass,
 }
 
 type UnitSpec struct {
@@ -49,7 +50,7 @@ type UnitSpec struct {
 var UnitSpecs = map[string]UnitSpec{
 	"th": {
 		MaxActions:  2,
-		OnlyActions: map[string]bool{ActionMove: true},
+		OnlyActions: map[string]bool{ActionMove: true, ActionPass: true},
 	},
 	"tw0": {MaxActions: 1},
 	"tw1": {MaxActions: 1},
@@ -367,6 +368,14 @@ func advancePendingSpell(state *MatchState, id UnitID, replay *Replay) bool {
 
 	replay.Log = append(replay.Log, events)
 	return true
+}
+
+// 預設 pass：原地不動，不寫入 replay tick；不接受額外參數
+func defaultPass(ctx ActionContext) error {
+	if len(ctx.Args) != 0 {
+		return fmt.Errorf("expected 0 args for pass, got %d", len(ctx.Args))
+	}
+	return nil
 }
 
 // 預設 move：往指定方向移動一格；目標越界或已有單位（不分敵我）則不執行
