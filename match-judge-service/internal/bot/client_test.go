@@ -81,11 +81,11 @@ func TestClientInitRequestSucceeds(testingObject *testing.T) {
 	}
 	clientSubject := NewClient(fakeProcess)
 
-	actualResponse, actualError := clientSubject.InitRequest(expectedContext)
+	actualResponse, actualError := clientSubject.InitRequest(expectedContext, "b")
 
 	assertNoError(testingObject, actualError)
 	assertStringEquals(testingObject, "ready", actualResponse)
-	assertStringSliceEquals(testingObject, []string{"init"}, fakeProcess.sentPayloadsSnapshot())
+	assertStringSliceEquals(testingObject, []string{"init b"}, fakeProcess.sentPayloadsSnapshot())
 	assertIntegerEquals(testingObject, 1, fakeProcess.readCallCountSnapshot())
 	assertBooleanEquals(testingObject, true, fakeProcess.lastReadContextSnapshot() == expectedContext)
 }
@@ -147,12 +147,12 @@ func TestClientInitRequestErrors(testingObject *testing.T) {
 			}
 			clientSubject := NewClient(fakeProcess)
 
-			actualResponse, actualError := clientSubject.InitRequest(context.Background())
+			actualResponse, actualError := clientSubject.InitRequest(context.Background(), "b")
 
 			assertStringEquals(testingObject, "", actualResponse)
 			assertErrorIs(testingObject, testCase.expectedError, actualError)
 			assertErrorContains(testingObject, actualError, testCase.expectedFragment)
-			assertStringSliceEquals(testingObject, []string{"init"}, fakeProcess.sentPayloadsSnapshot())
+			assertStringSliceEquals(testingObject, []string{"init b"}, fakeProcess.sentPayloadsSnapshot())
 			assertIntegerEquals(testingObject, testCase.expectedReadCalls, fakeProcess.readCallCountSnapshot())
 		})
 	}
@@ -285,7 +285,7 @@ func TestClientReleasesLockAfterFailedRequests(testingObject *testing.T) {
 	}
 	clientSubject := NewClient(fakeProcess)
 
-	_, firstError := clientSubject.InitRequest(context.Background())
+	_, firstError := clientSubject.InitRequest(context.Background(), "b")
 	assertErrorIs(testingObject, sendFailure, firstError)
 
 	fakeProcess.setErrors(nil, readFailure)
@@ -327,7 +327,7 @@ func TestClientSerializesOverlappingRequests(testingObject *testing.T) {
 	secondOutcomeChannel := make(chan requestOutcome, 1)
 
 	go func() {
-		response, requestError := clientSubject.InitRequest(context.Background())
+		response, requestError := clientSubject.InitRequest(context.Background(), "b")
 		firstOutcomeChannel <- requestOutcome{response: response, err: requestError}
 	}()
 
@@ -353,7 +353,7 @@ func TestClientSerializesOverlappingRequests(testingObject *testing.T) {
 	assertStringEquals(testingObject, "init-ok", firstOutcome.response)
 	assertNoError(testingObject, secondOutcome.err)
 	assertStringEquals(testingObject, "action-ok", secondOutcome.response)
-	assertStringSliceEquals(testingObject, []string{"send:init", "read:init-ok", "send:hero\nH", "read:action-ok"}, fakeProcess.eventsSnapshot())
+	assertStringSliceEquals(testingObject, []string{"send:init b", "read:init-ok", "send:hero\nH", "read:action-ok"}, fakeProcess.eventsSnapshot())
 }
 
 func TestClientConcurrentRequestsNeverInterleave(testingObject *testing.T) {
@@ -378,8 +378,8 @@ func TestClientConcurrentRequestsNeverInterleave(testingObject *testing.T) {
 				expected     string
 			)
 			if index%2 == 0 {
-				response, requestError = clientSubject.InitRequest(context.Background())
-				expected = "reply:init"
+				response, requestError = clientSubject.InitRequest(context.Background(), "b")
+				expected = "reply:init b"
 			} else {
 				unitName := fmt.Sprintf("unit-%d", index)
 				response, requestError = clientSubject.ActionRequest(context.Background(), unitName, [][]string{{unitName}})
