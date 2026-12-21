@@ -47,6 +47,7 @@ func formatBoard(board [][]string) string {
 
 func (client *Client) InitRequest(
 	ctx context.Context,
+	side string,
 ) (string, error) {
 
 	// 避免多個請求同時操作同一個玩家程式
@@ -54,7 +55,7 @@ func (client *Client) InitRequest(
 	defer client.requestLock.Unlock()
 
 	// 1. 傳送請求
-	if err := client.process.SendLine("init"); err != nil {
+	if err := client.process.SendLine("init " + side); err != nil {
 		return "", fmt.Errorf("send request: %w", err)
 	}
 

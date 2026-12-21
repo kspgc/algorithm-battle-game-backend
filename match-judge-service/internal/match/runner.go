@@ -262,7 +262,7 @@ func initializePlayers(
 	state *MatchState,
 	replay *Replay,
 ) (bool, error) {
-	playerOneUnits, err := requestInitialUnits(ctx, playerOne)
+	playerOneUnits, err := requestInitialUnits(ctx, playerOne, SideBlue)
 	if err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
@@ -271,7 +271,7 @@ func initializePlayers(
 		return true, nil
 	}
 
-	playerTwoUnits, err := requestInitialUnits(ctx, playerTwo)
+	playerTwoUnits, err := requestInitialUnits(ctx, playerTwo, SideRed)
 	if err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
@@ -342,6 +342,7 @@ func addInitialUnits(
 func requestInitialUnits(
 	ctx context.Context,
 	client *bot.Client,
+	side PlayerSide,
 ) ([]string, error) {
 	initCtx, cancel := context.WithTimeout(
 		ctx,
@@ -349,7 +350,7 @@ func requestInitialUnits(
 	)
 	defer cancel()
 
-	response, err := client.InitRequest(initCtx)
+	response, err := client.InitRequest(initCtx, string(side))
 	if err != nil {
 		return nil, err
 	}
