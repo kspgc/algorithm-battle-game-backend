@@ -8,7 +8,7 @@ from sqlmodel import Field, SQLModel
 from app.libs.time import utc_now
 
 NAME_MAX_LENGTH = 50
-SOURCE_CODE_MAX_BYTES = 65536
+SOURCE_CODE_MAX_BYTES = 1024 * 1024
 
 
 class Language(StrEnum):

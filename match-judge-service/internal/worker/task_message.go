@@ -9,7 +9,7 @@ import (
 
 const (
 	MatchTaskSchemaVersion = 1
-	MaxSourceCodeBytes     = 65536
+	MaxSourceCodeBytes     = 1024 * 1024
 
 	MatchTaskErrorCodeDeadLetter  = "dead_letter"
 	MatchTaskErrorCodeInvalidTask = "invalid_task"
