@@ -7,11 +7,11 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	"match-judge-service/internal/sandbox"
 )
 
 const (
-	supportedPythonLanguage = "python"
-
 	queueErrorRetryDelay = time.Second
 	resultPushTimeout    = 5 * time.Second
 	deadTaskPushTimeout  = 5 * time.Second
@@ -160,8 +160,8 @@ func (worker *Worker) publishDeadTask(ctx context.Context, rawTask string) {
 // === === === === === === === === === === === === === === === === === === === === === === ===
 
 func isSupportedTask(task MatchTaskMessage) bool {
-	return task.PlayerOneLanguage == supportedPythonLanguage &&
-		task.PlayerTwoLanguage == supportedPythonLanguage
+	return sandbox.IsSupportedLanguage(task.PlayerOneLanguage) &&
+		sandbox.IsSupportedLanguage(task.PlayerTwoLanguage)
 }
 
 func unsupportedLanguageMessage(task MatchTaskMessage) string {
