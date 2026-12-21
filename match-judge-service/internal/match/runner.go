@@ -39,12 +39,12 @@ func newMatchError(code string, err error) *MatchError {
 }
 
 type Runner struct {
-	pool *sandbox.Pool
+	pools *sandbox.PoolSet
 }
 
-func NewRunner(pool *sandbox.Pool) *Runner {
+func NewRunner(pools *sandbox.PoolSet) *Runner {
 	return &Runner{
-		pool: pool,
+		pools: pools,
 	}
 }
 
@@ -99,14 +99,14 @@ func (runner *Runner) runMatch(
 
 	// 1. 取得 Sandbox
 	playerOneSandbox, playerTwoSandbox, err :=
-		runner.acquireSandboxes(ctx)
+		runner.acquireSandboxes(ctx, task)
 
 	if err != nil {
 		return newMatchError(worker.MatchResultErrorCodeSandboxAcquireFailed, err)
 	}
 
-	defer runner.pool.Release(playerOneSandbox)
-	defer runner.pool.Release(playerTwoSandbox)
+	defer runner.pools.Release(playerOneSandbox)
+	defer runner.pools.Release(playerTwoSandbox)
 
 	// 2. 啟動玩家程式
 	playerOne, err := startClient(
@@ -115,6 +115,11 @@ func (runner *Runner) runMatch(
 		task.PlayerOneCode,
 	)
 	if err != nil {
+		if buildError, isBuildError := asBuildError(err); isBuildError {
+			replay.PlayerOneStderr = buildError.Output
+			setForfeitResult(replay, SideBlue, fmt.Errorf("player one build failed: %w", buildError))
+			return nil
+		}
 		return newMatchError(worker.MatchResultErrorCodeBotStartFailed, fmt.Errorf("player one: %w", err))
 	}
 	defer playerOne.Close()
@@ -125,6 +130,12 @@ func (runner *Runner) runMatch(
 		task.PlayerTwoCode,
 	)
 	if err != nil {
+		if buildError, isBuildError := asBuildError(err); isBuildError {
+			replay.PlayerOneStderr = playerOne.Stderr()
+			replay.PlayerTwoStderr = buildError.Output
+			setForfeitResult(replay, SideRed, fmt.Errorf("player two build failed: %w", buildError))
+			return nil
+		}
 		return newMatchError(worker.MatchResultErrorCodeBotStartFailed, fmt.Errorf("player two: %w", err))
 	}
 	defer playerTwo.Close()
@@ -168,6 +179,7 @@ func (runner *Runner) runMatch(
 // 取得兩個 Sandbox
 func (runner *Runner) acquireSandboxes(
 	ctx context.Context,
+	task worker.MatchTaskMessage,
 ) (*sandbox.Sandbox, *sandbox.Sandbox, error) {
 
 	acquireCtx, cancel := context.WithTimeout(
@@ -176,14 +188,14 @@ func (runner *Runner) acquireSandboxes(
 	)
 	defer cancel()
 
-	playerOne, err := runner.pool.Acquire(acquireCtx)
+	playerOne, err := runner.pools.Acquire(acquireCtx, task.PlayerOneLanguage)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	playerTwo, err := runner.pool.Acquire(acquireCtx)
+	playerTwo, err := runner.pools.Acquire(acquireCtx, task.PlayerTwoLanguage)
 	if err != nil {
-		runner.pool.Release(playerOne)
+		runner.pools.Release(playerOne)
 		return nil, nil, err
 	}
 
@@ -197,14 +209,8 @@ func startClient(
 	code string,
 ) (*bot.Client, error) {
 
-	startCtx, cancel := context.WithTimeout(
-		ctx,
-		2*time.Second,
-	)
-	defer cancel()
-
 	process, err := sandboxInstance.StartProcess(
-		startCtx,
+		ctx,
 		code,
 	)
 	if err != nil {
@@ -212,6 +218,14 @@ func startClient(
 	}
 
 	return bot.NewClient(process), nil
+}
+
+func asBuildError(err error) (*sandbox.BuildError, bool) {
+	var buildError *sandbox.BuildError
+	if errors.As(err, &buildError) {
+		return buildError, true
+	}
+	return nil, false
 }
 
 // 在關閉玩家程式前收集 stderr，避免除錯輸出遺失
