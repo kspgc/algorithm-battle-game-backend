@@ -32,7 +32,10 @@ func TestBuiltinEnvironments(t *testing.T) {
 	assertStringSliceEquals(t, []string{"node", "main.js"}, environments["javascript"].RunCommand)
 	assertIntegerEquals(t, 256, int(environments["javascript"].MemoryLimitMB))
 	assertBooleanEquals(t, true, len(environments["javascript"].BuildCommand) == 0)
-	assertIntegerEquals(t, 0, len(environments["javascript"].SDKFiles))
+	javascriptSDKSource, hasJavaScriptSDK := environments["javascript"].SDKFiles["abg.js"]
+	assertBooleanEquals(t, true, hasJavaScriptSDK)
+	assertBooleanEquals(t, true, strings.Contains(string(javascriptSDKSource), "class Bot"))
+	assertIntegerEquals(t, 1, len(environments["javascript"].SDKFiles))
 
 	cppEnvironment := environments["cpp"]
 	assertStringEquals(t, "abg-sandbox-cpp:latest", cppEnvironment.ImageName)

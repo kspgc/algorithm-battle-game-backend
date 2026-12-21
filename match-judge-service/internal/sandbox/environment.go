@@ -53,6 +53,7 @@ var (
 		ImageName:       "abg-sandbox-javascript:latest",
 		WorkingDir:      defaultWorkingDir,
 		EntryFileName:   "main.js",
+		SDKFiles:        sdk.JavaScriptFiles(),
 		RunCommand:      []string{"node", "main.js"},
 		Cmd:             []string{"sleep", "infinity"},
 		MemoryLimitMB:   256,
