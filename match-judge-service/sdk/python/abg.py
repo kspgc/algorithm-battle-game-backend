@@ -177,7 +177,7 @@ class ActionKind(str, Enum):
     EXPLOSION = "explosion"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, order=True)
 class Position:
     x: int
     y: int
