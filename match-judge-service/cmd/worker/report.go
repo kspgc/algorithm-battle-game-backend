@@ -14,12 +14,17 @@ func executeMatch(
 	runner *match.Runner,
 	task worker.MatchTaskMessage,
 ) (worker.MatchReport, error) {
-	replay, runError := runner.RunMatch(ctx, task)
+	// 第 1 局玩家一先手（藍方），第 2 局玩家二先手（藍方）
+	firstReplay, runError := runner.RunGame(ctx, task, worker.PlayerSideOne)
+	if runError != nil {
+		return worker.MatchReport{}, runError
+	}
+	secondReplay, runError := runner.RunGame(ctx, task, worker.PlayerSideTwo)
 	if runError != nil {
 		return worker.MatchReport{}, runError
 	}
 
-	report, buildError := buildMatchReport(task, replay)
+	report, buildError := buildMatchReport(task, []match.Replay{firstReplay, secondReplay})
 	if buildError != nil {
 		return worker.MatchReport{}, buildError
 	}
@@ -28,36 +33,29 @@ func executeMatch(
 
 func buildMatchReport(
 	task worker.MatchTaskMessage,
-	replay match.Replay,
+	replays []match.Replay,
 ) (worker.MatchReport, error) {
-	encodedReplay, encodeError := json.Marshal(replay)
-	if encodeError != nil {
-		return worker.MatchReport{}, fmt.Errorf("encode replay frame: %w", encodeError)
+	if len(replays) != 2 {
+		return worker.MatchReport{}, fmt.Errorf("expected 2 replays, got %d", len(replays))
 	}
 
-	winner := translateWinner(replay.Result.Winner)
-	terminationReason := string(replay.Result.Reason)
-	firstGame := buildGameOutcome(
-		1,
-		worker.PlayerSideOne,
-		winner,
-		terminationReason,
-		encodedReplay,
-		replay.PlayerOneStderr,
-		replay.PlayerTwoStderr,
-	)
-	secondGame := buildGameOutcome(
-		2,
-		worker.PlayerSideTwo,
-		winner,
-		terminationReason,
-		encodedReplay,
-		replay.PlayerOneStderr,
-		replay.PlayerTwoStderr,
-	)
+	games := make([]worker.GameOutcome, 0, len(replays))
+	for index, replay := range replays {
+		gameNumber := index + 1
+		firstMover := worker.PlayerSideOne
+		if gameNumber == 2 {
+			firstMover = worker.PlayerSideTwo
+		}
 
-	playerOneTotalScore := firstGame.PlayerOneScore + secondGame.PlayerOneScore
-	playerTwoTotalScore := firstGame.PlayerTwoScore + secondGame.PlayerTwoScore
+		game, buildError := buildGameOutcome(gameNumber, firstMover, replay)
+		if buildError != nil {
+			return worker.MatchReport{}, buildError
+		}
+		games = append(games, game)
+	}
+
+	playerOneTotalScore := games[0].PlayerOneScore + games[1].PlayerOneScore
+	playerTwoTotalScore := games[0].PlayerTwoScore + games[1].PlayerTwoScore
 
 	return worker.MatchReport{
 		MatchID:             task.MatchID,
@@ -65,7 +63,7 @@ func buildMatchReport(
 		Winner:              totalWinner(playerOneTotalScore, playerTwoTotalScore),
 		PlayerOneTotalScore: playerOneTotalScore,
 		PlayerTwoTotalScore: playerTwoTotalScore,
-		Games:               []worker.GameOutcome{firstGame, secondGame},
+		Games:               games,
 	}, nil
 }
 
@@ -76,35 +74,46 @@ func buildMatchReport(
 func buildGameOutcome(
 	gameNumber int,
 	firstMover worker.PlayerSide,
-	winner worker.PlayerSide,
-	terminationReason string,
-	encodedReplay json.RawMessage,
-	playerOneStderr string,
-	playerTwoStderr string,
-) worker.GameOutcome {
+	replay match.Replay,
+) (worker.GameOutcome, error) {
+	encodedReplay, encodeError := json.Marshal(replay)
+	if encodeError != nil {
+		return worker.GameOutcome{}, fmt.Errorf("encode replay frame: %w", encodeError)
+	}
+
+	winner := translateWinner(replay.Result.Winner, firstMover)
 	playerOneScore, playerTwoScore := scoreForWinner(winner)
+
 	return worker.GameOutcome{
 		GameNumber:        gameNumber,
 		FirstMover:        firstMover,
 		Winner:            winner,
 		PlayerOneScore:    playerOneScore,
 		PlayerTwoScore:    playerTwoScore,
-		TerminationReason: terminationReason,
+		TerminationReason: string(replay.Result.Reason),
 		ReplayFrames:      []json.RawMessage{encodedReplay},
-		PlayerOneStderr:   playerOneStderr,
-		PlayerTwoStderr:   playerTwoStderr,
-	}
+		PlayerOneStderr:   replay.PlayerOneStderr,
+		PlayerTwoStderr:   replay.PlayerTwoStderr,
+	}, nil
 }
 
-func translateWinner(winner match.Winner) worker.PlayerSide {
+// translateWinner 將棋盤陣營勝者換算為玩家身分；每局先手玩家即為藍方
+func translateWinner(winner match.Winner, firstMover worker.PlayerSide) worker.PlayerSide {
 	switch winner {
 	case match.WinnerBlue:
-		return worker.PlayerSideOne
+		return firstMover
 	case match.WinnerRed:
-		return worker.PlayerSideTwo
+		return oppositePlayer(firstMover)
 	default:
 		return worker.PlayerSideDraw
 	}
+}
+
+func oppositePlayer(player worker.PlayerSide) worker.PlayerSide {
+	if player == worker.PlayerSideOne {
+		return worker.PlayerSideTwo
+	}
+	return worker.PlayerSideOne
 }
 
 func scoreForWinner(winner worker.PlayerSide) (int, int) {

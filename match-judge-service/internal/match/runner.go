@@ -48,11 +48,18 @@ func NewRunner(pools *sandbox.PoolSet) *Runner {
 	}
 }
 
-// 對外入口
-func (runner *Runner) RunMatch(
+// 對外入口：執行單一局，bluePlayer 指定本局由哪位玩家擔任先手藍方
+func (runner *Runner) RunGame(
 	ctx context.Context,
 	task worker.MatchTaskMessage,
+	bluePlayer worker.PlayerSide,
 ) (Replay, error) {
+	if bluePlayer != worker.PlayerSideOne && bluePlayer != worker.PlayerSideTwo {
+		return Replay{}, newMatchError(
+			worker.MatchResultErrorCodeInternalError,
+			fmt.Errorf("invalid blue player: %q", bluePlayer),
+		)
+	}
 
 	// 1. 建立這場對局的狀態
 	state := NewMatchState()
@@ -66,6 +73,7 @@ func (runner *Runner) RunMatch(
 	err := runner.runMatch(
 		ctx,
 		task,
+		bluePlayer,
 		state,
 		replay,
 	)
@@ -93,9 +101,21 @@ func (runner *Runner) RunMatch(
 func (runner *Runner) runMatch(
 	ctx context.Context,
 	task worker.MatchTaskMessage,
+	bluePlayer worker.PlayerSide,
 	state *MatchState,
 	replay *Replay,
 ) error {
+	blueIsPlayerOne := bluePlayer == worker.PlayerSideOne
+	blueCode := task.PlayerOneCode
+	redCode := task.PlayerTwoCode
+	blueLabel := "player one"
+	redLabel := "player two"
+	if !blueIsPlayerOne {
+		blueCode = task.PlayerTwoCode
+		redCode = task.PlayerOneCode
+		blueLabel = "player two"
+		redLabel = "player one"
+	}
 
 	// 1. 取得 Sandbox
 	playerOneSandbox, playerTwoSandbox, err :=
@@ -109,45 +129,45 @@ func (runner *Runner) runMatch(
 	defer runner.pools.Release(playerTwoSandbox)
 
 	// 2. 啟動玩家程式
-	playerOne, err := startClient(
+	blueClient, err := startClient(
 		ctx,
 		playerOneSandbox,
-		task.PlayerOneCode,
+		blueCode,
 	)
 	if err != nil {
 		if buildError, isBuildError := asBuildError(err); isBuildError {
-			replay.PlayerOneStderr = buildError.Output
-			setForfeitResult(replay, SideBlue, fmt.Errorf("player one build failed: %w", buildError))
+			setPlayerStderr(replay, blueIsPlayerOne, buildError.Output, "")
+			setForfeitResult(replay, SideBlue, fmt.Errorf("%s build failed: %w", blueLabel, buildError))
 			return nil
 		}
-		return newMatchError(worker.MatchResultErrorCodeBotStartFailed, fmt.Errorf("player one: %w", err))
+		return newMatchError(worker.MatchResultErrorCodeBotStartFailed, fmt.Errorf("%s: %w", blueLabel, err))
 	}
-	defer playerOne.Close()
+	defer blueClient.Close()
 
-	playerTwo, err := startClient(
+	redClient, err := startClient(
 		ctx,
 		playerTwoSandbox,
-		task.PlayerTwoCode,
+		redCode,
 	)
 	if err != nil {
 		if buildError, isBuildError := asBuildError(err); isBuildError {
-			replay.PlayerOneStderr = playerOne.Stderr()
-			replay.PlayerTwoStderr = buildError.Output
-			setForfeitResult(replay, SideRed, fmt.Errorf("player two build failed: %w", buildError))
+			setPlayerStderr(replay, blueIsPlayerOne, blueClient.Stderr(), buildError.Output)
+			setForfeitResult(replay, SideRed, fmt.Errorf("%s build failed: %w", redLabel, buildError))
 			return nil
 		}
-		return newMatchError(worker.MatchResultErrorCodeBotStartFailed, fmt.Errorf("player two: %w", err))
+		return newMatchError(worker.MatchResultErrorCodeBotStartFailed, fmt.Errorf("%s: %w", redLabel, err))
 	}
-	defer playerTwo.Close()
-	defer captureClientStderr(replay, playerOne, playerTwo)
+	defer redClient.Close()
+	defer captureClientStderr(replay, blueClient, redClient, blueIsPlayerOne)
 
 	// 3. 初始化雙方
 	finished, err := initializePlayers(
 		ctx,
-		playerOne,
-		playerTwo,
+		blueClient,
+		redClient,
 		state,
 		replay,
+		blueIsPlayerOne,
 	)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -162,8 +182,8 @@ func (runner *Runner) runMatch(
 	// 4. 執行對局
 	if err := playMatch(
 		ctx,
-		playerOne,
-		playerTwo,
+		blueClient,
+		redClient,
 		state,
 		replay,
 	); err != nil {
@@ -231,11 +251,27 @@ func asBuildError(err error) (*sandbox.BuildError, bool) {
 // 在關閉玩家程式前收集 stderr，避免除錯輸出遺失
 func captureClientStderr(
 	replay *Replay,
-	playerOne *bot.Client,
-	playerTwo *bot.Client,
+	blueClient *bot.Client,
+	redClient *bot.Client,
+	blueIsPlayerOne bool,
 ) {
-	replay.PlayerOneStderr = playerOne.Stderr()
-	replay.PlayerTwoStderr = playerTwo.Stderr()
+	setPlayerStderr(replay, blueIsPlayerOne, blueClient.Stderr(), redClient.Stderr())
+}
+
+// 將藍／紅方的 stderr 對應回玩家一／玩家二
+func setPlayerStderr(
+	replay *Replay,
+	blueIsPlayerOne bool,
+	blueStderr string,
+	redStderr string,
+) {
+	if blueIsPlayerOne {
+		replay.PlayerOneStderr = blueStderr
+		replay.PlayerTwoStderr = redStderr
+		return
+	}
+	replay.PlayerOneStderr = redStderr
+	replay.PlayerTwoStderr = blueStderr
 }
 
 const initialUnitHealth = 3
@@ -257,26 +293,34 @@ func setForfeitResult(replay *Replay, losingSide PlayerSide, err error) {
 // 初始化雙方；若任一方超時或報錯直接判負並回傳 finished = true
 func initializePlayers(
 	ctx context.Context,
-	playerOne *bot.Client,
-	playerTwo *bot.Client,
+	blueClient *bot.Client,
+	redClient *bot.Client,
 	state *MatchState,
 	replay *Replay,
+	blueIsPlayerOne bool,
 ) (bool, error) {
-	playerOneUnits, err := requestInitialUnits(ctx, playerOne, SideBlue)
+	blueLabel := "player one"
+	redLabel := "player two"
+	if !blueIsPlayerOne {
+		blueLabel = "player two"
+		redLabel = "player one"
+	}
+
+	playerOneUnits, err := requestInitialUnits(ctx, blueClient, SideBlue)
 	if err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
-		setForfeitResult(replay, SideBlue, fmt.Errorf("player one init failed: %w", err))
+		setForfeitResult(replay, SideBlue, fmt.Errorf("%s init failed: %w", blueLabel, err))
 		return true, nil
 	}
 
-	playerTwoUnits, err := requestInitialUnits(ctx, playerTwo, SideRed)
+	playerTwoUnits, err := requestInitialUnits(ctx, redClient, SideRed)
 	if err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
-		setForfeitResult(replay, SideRed, fmt.Errorf("player two init failed: %w", err))
+		setForfeitResult(replay, SideRed, fmt.Errorf("%s init failed: %w", redLabel, err))
 		return true, nil
 	}
 
@@ -384,13 +428,13 @@ const maxMatchTurns = 100
 // 執行對局
 func playMatch(
 	ctx context.Context,
-	playerOne *bot.Client,
-	playerTwo *bot.Client,
+	blueClient *bot.Client,
+	redClient *bot.Client,
 	state *MatchState,
 	replay *Replay,
 ) error {
 	for turn := 0; turn < maxMatchTurns; turn++ {
-		finished, err := playSideTurn(ctx, SideBlue, playerOne, state, replay)
+		finished, err := playSideTurn(ctx, SideBlue, blueClient, state, replay)
 		if err != nil {
 			return fmt.Errorf("turn %d blue failed: %w", turn+1, err)
 		}
@@ -398,7 +442,7 @@ func playMatch(
 			return nil
 		}
 
-		finished, err = playSideTurn(ctx, SideRed, playerTwo, state, replay)
+		finished, err = playSideTurn(ctx, SideRed, redClient, state, replay)
 		if err != nil {
 			return fmt.Errorf("turn %d red failed: %w", turn+1, err)
 		}
