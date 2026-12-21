@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"match-judge-service/internal/bot"
+	"match-judge-service/internal/worker"
 )
 
 type mockProcess struct {
@@ -319,6 +320,30 @@ func TestCaptureClientStderr(testingObject *testing.T) {
 	}
 	if replay.PlayerTwoStderr != "player two log" {
 		testingObject.Fatalf("unexpected player two stderr: %q", replay.PlayerTwoStderr)
+	}
+}
+
+func TestAssignmentsForBluePlayerSwapCodeAndLanguage(testingObject *testing.T) {
+	task := worker.MatchTaskMessage{
+		PlayerOneLanguage: "python",
+		PlayerOneCode:     "print('p1')",
+		PlayerTwoLanguage: "cpp",
+		PlayerTwoCode:     "int main() {}",
+	}
+
+	firstGame := assignmentsForBluePlayer(task, worker.PlayerSideOne)
+	if firstGame.blueLanguage != "python" || firstGame.redLanguage != "cpp" ||
+		firstGame.blueCode != "print('p1')" || firstGame.redCode != "int main() {}" {
+		testingObject.Fatalf("unexpected first game assignments: %+v", firstGame)
+	}
+
+	secondGame := assignmentsForBluePlayer(task, worker.PlayerSideTwo)
+	if secondGame.blueLanguage != "cpp" || secondGame.redLanguage != "python" ||
+		secondGame.blueCode != "int main() {}" || secondGame.redCode != "print('p1')" {
+		testingObject.Fatalf("unexpected second game assignments: %+v", secondGame)
+	}
+	if secondGame.blueIsPlayerOne || !firstGame.blueIsPlayerOne {
+		testingObject.Fatalf("unexpected blueIsPlayerOne mapping: first=%+v second=%+v", firstGame, secondGame)
 	}
 }
 
