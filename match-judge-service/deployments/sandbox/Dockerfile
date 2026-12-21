@@ -1,0 +1,11 @@
+# Sandbox runtime images for match-judge-service.
+# Add language-specific third-party dependencies below each stage.
+
+FROM python:3.13-slim AS python
+WORKDIR /workspace
+
+FROM node:22-bookworm-slim AS javascript
+WORKDIR /workspace
+
+FROM gcc:14-bookworm AS cpp
+WORKDIR /workspace
