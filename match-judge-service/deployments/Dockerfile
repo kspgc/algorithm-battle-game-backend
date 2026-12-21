@@ -5,7 +5,8 @@ COPY go.mod go.sum* ./
 RUN go mod download
 
 FROM base AS development
-RUN go install github.com/air-verse/air@latest
+RUN apk add --no-cache tini && go install github.com/air-verse/air@latest
+ENTRYPOINT ["/sbin/tini", "-g", "--"]
 CMD ["air", "-c", ".air.toml"]
 
 FROM base AS builder
