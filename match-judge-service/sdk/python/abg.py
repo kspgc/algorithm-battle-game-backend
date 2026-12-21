@@ -579,8 +579,7 @@ class Bot:
         init_line = sys.stdin.readline()
         if init_line == "":
             return
-        if init_line.strip() != "init":
-            raise ValueError(f"expected init request, got {init_line.strip()!r}")
+        my_side = _parse_init_request(init_line.strip())
 
         with redirect_stdout(sys.stderr):
             selected_units = [
@@ -597,7 +596,7 @@ class Bot:
             request_line = sys.stdin.readline()
             if request_line == "":
                 return
-            requested_name, my_side = _parse_requested_unit(request_line.strip())
+            requested_name = _parse_requested_unit(request_line.strip())
 
             board_rows: list[list[str]] = []
             for _ in range(BOARD_ROWS):
@@ -667,8 +666,12 @@ def _validate_unit_selection(selected_units: Sequence[UnitCode]) -> None:
         )
 
 
-def _parse_requested_unit(requested_unit: str) -> tuple[UnitName, Side]:
-    parts = requested_unit.split("_")
-    if len(parts) != 2:
-        raise ValueError(f"invalid action request unit: {requested_unit!r}")
-    return UnitName.parse(parts[0]), Side.parse(parts[1])
+def _parse_init_request(init_request: str) -> Side:
+    parts = init_request.split()
+    if len(parts) != 2 or parts[0] != "init":
+        raise ValueError(f"expected init request, got {init_request!r}")
+    return Side.parse(parts[1])
+
+
+def _parse_requested_unit(requested_unit: str) -> UnitName:
+    return UnitName.parse(requested_unit)

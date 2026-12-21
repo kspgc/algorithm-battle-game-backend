@@ -662,11 +662,7 @@ class Bot {
       if (initLine === null) {
         return;
       }
-      if (initLine.trim() !== "init") {
-        throw new Error(
-          `expected init request, got ${JSON.stringify(initLine.trim())}`
-        );
-      }
+      const mySide = parseInitRequest(initLine.trim());
 
       const selectedUnits = withStdoutRedirected(
         () => this.chooseUnits(),
@@ -680,9 +676,7 @@ class Bot {
         if (requestLine === null) {
           return;
         }
-        const { requestedName, mySide } = parseRequestedUnit(
-          requestLine.trim()
-        );
+        const requestedName = parseRequestedUnit(requestLine.trim());
 
         const boardRows = [];
         for (let rowIndex = 0; rowIndex < BOARD_ROWS; rowIndex += 1) {
@@ -772,17 +766,18 @@ function validateUnitSelection(selectedUnits) {
   }
 }
 
-function parseRequestedUnit(requestedUnit) {
-  const parts = requestedUnit.split("_");
-  if (parts.length !== 2) {
+function parseInitRequest(initRequest) {
+  const parts = splitWhitespace(initRequest);
+  if (parts.length !== 2 || parts[0] !== "init") {
     throw new Error(
-      `invalid action request unit: ${JSON.stringify(requestedUnit)}`
+      `expected init request, got ${JSON.stringify(initRequest)}`
     );
   }
-  return {
-    requestedName: UnitName.parse(parts[0]),
-    mySide: Side.parse(parts[1]),
-  };
+  return Side.parse(parts[1]);
+}
+
+function parseRequestedUnit(requestedUnit) {
+  return UnitName.parse(requestedUnit);
 }
 
 function splitWhitespace(line) {

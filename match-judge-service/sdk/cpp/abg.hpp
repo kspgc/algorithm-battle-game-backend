@@ -638,10 +638,7 @@ public:
         if (!std::getline(input, initLine)) {
             return 0;
         }
-        if (trim(initLine) != "init") {
-            throw std::runtime_error(
-                "expected init request, got \"" + trim(initLine) + "\"");
-        }
+        const Side mySide = parseInitRequest(trim(initLine));
 
         std::vector<UnitCode> selectedUnits =
             invokeWithStdoutRedirected(errorOutput, [this]() {
@@ -663,7 +660,7 @@ public:
             if (!std::getline(input, requestLine)) {
                 return 0;
             }
-            const RequestedUnit requested = parseRequestedUnit(trim(requestLine));
+            const UnitName requestedName = parseRequestedUnit(trim(requestLine));
 
             std::vector<std::vector<std::string>> rows;
             rows.reserve(kBoardRows);
@@ -675,11 +672,11 @@ public:
                 rows.push_back(splitWhitespace(boardLine));
             }
 
-            const GameState state(requested.side, rows);
-            const Unit* requestedUnit = state.myUnit(requested.name);
+            const GameState state(mySide, rows);
+            const Unit* requestedUnit = state.myUnit(requestedName);
             if (requestedUnit == nullptr) {
                 throw std::runtime_error(
-                    "requested unit \"" + toString(requested.name) +
+                    "requested unit \"" + toString(requestedName) +
                     "\" was not found on the board");
             }
 
@@ -693,11 +690,6 @@ public:
     }
 
 private:
-    struct RequestedUnit {
-        UnitName name;
-        Side side;
-    };
-
     template <typename Callback>
     static auto invokeWithStdoutRedirected(
         std::ostream& errorOutput,
@@ -714,13 +706,17 @@ private:
         return callback();
     }
 
-    static RequestedUnit parseRequestedUnit(const std::string& requestedUnit) {
-        const std::vector<std::string> parts = splitCharacter(requestedUnit, '_');
-        if (parts.size() != 2) {
+    static Side parseInitRequest(const std::string& initRequest) {
+        const std::vector<std::string> parts = splitWhitespace(initRequest);
+        if (parts.size() != 2 || parts[0] != "init") {
             throw std::runtime_error(
-                "invalid action request unit: \"" + requestedUnit + "\"");
+                "expected init request, got \"" + initRequest + "\"");
         }
-        return RequestedUnit{parseUnitName(parts[0]), parseSide(parts[1])};
+        return parseSide(parts[1]);
+    }
+
+    static UnitName parseRequestedUnit(const std::string& requestedUnit) {
+        return parseUnitName(requestedUnit);
     }
 
     static void validateUnitSelection(const std::vector<UnitCode>& selectedUnits) {
