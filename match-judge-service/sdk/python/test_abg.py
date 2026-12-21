@@ -296,7 +296,7 @@ class BotRunTest(unittest.TestCase):
         board_lines = [
             " ".join(row) for row in make_rows({Position(0, 2): "th_b_3"})
         ]
-        input_text = "init\n" + "th_b\n" + "\n".join(board_lines) + "\n"
+        input_text = "init b\n" + "th\n" + "\n".join(board_lines) + "\n"
         captured_stdout = io.StringIO()
         captured_stderr = io.StringIO()
         bot = TestBot()

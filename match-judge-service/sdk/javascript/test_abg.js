@@ -336,7 +336,7 @@ test("Bot run handshake and action loop", async () => {
   const boardLines = makeRows(
     new Map([[new Position(0, 2), "th_b_3"]])
   ).map((row) => row.join(" "));
-  const inputText = `init\nth_b\n${boardLines.join("\n")}\n`;
+  const inputText = `init b\nth\n${boardLines.join("\n")}\n`;
   const output = createCollectingWriter();
   const errorOutput = createCollectingWriter();
   const bot = new TestBot();

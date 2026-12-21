@@ -133,8 +133,8 @@ public:
 void testBotRun() {
     const auto rows = makeRows({{{0, 2}, "th_b_3"}});
     std::ostringstream inputBuilder;
-    inputBuilder << "init\n";
-    inputBuilder << "th_b\n";
+    inputBuilder << "init b\n";
+    inputBuilder << "th\n";
     for (const auto& row : rows) {
         for (std::size_t index = 0; index < row.size(); index += 1) {
             if (index > 0) {
