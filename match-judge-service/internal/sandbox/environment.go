@@ -35,7 +35,7 @@ type SandboxEnvironmentConfig struct {
 var (
 	PythonEnvironment = SandboxEnvironmentConfig{
 		Name:            "python",
-		ImageName:       "python:3.13-slim",
+		ImageName:       "abg-sandbox-python:latest",
 		WorkingDir:      defaultWorkingDir,
 		EntryFileName:   "main.py",
 		RunCommand:      []string{"python3", "main.py"},
@@ -48,7 +48,7 @@ var (
 
 	JavaScriptEnvironment = SandboxEnvironmentConfig{
 		Name:            "javascript",
-		ImageName:       "node:22-bookworm-slim",
+		ImageName:       "abg-sandbox-javascript:latest",
 		WorkingDir:      defaultWorkingDir,
 		EntryFileName:   "main.js",
 		RunCommand:      []string{"node", "main.js"},
@@ -61,7 +61,7 @@ var (
 
 	CppEnvironment = SandboxEnvironmentConfig{
 		Name:            "cpp",
-		ImageName:       "gcc:14-bookworm",
+		ImageName:       "abg-sandbox-cpp:latest",
 		WorkingDir:      defaultWorkingDir,
 		EntryFileName:   "main.cpp",
 		BuildCommand:    []string{"g++", "-std=c++20", "-O2", "-pipe", "-o", "main", "main.cpp"},
