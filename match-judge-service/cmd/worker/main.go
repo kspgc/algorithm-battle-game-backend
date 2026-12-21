@@ -52,18 +52,18 @@ func run(logger *slog.Logger) error {
 	}
 	defer closeDockerClient(logger, dockerClient)
 
-	pool, poolError := sandbox.NewPool(
+	pools, poolError := sandbox.NewPoolSet(
 		workerContext,
 		dockerClient,
-		sandbox.PythonEnvironment,
+		sandbox.BuiltinEnvironments(),
 		poolSizeFromEnvironment(),
 	)
 	if poolError != nil {
 		return poolError
 	}
-	defer closePool(logger, pool)
+	defer closePools(logger, pools)
 
-	runner := match.NewRunner(pool)
+	runner := match.NewRunner(pools)
 	executeMatchTask := func(executeContext context.Context, task worker.MatchTaskMessage) (worker.MatchReport, error) {
 		return executeMatch(executeContext, runner, task)
 	}
@@ -92,12 +92,12 @@ func poolSizeFromEnvironment() int {
 	return parsedSize
 }
 
-func closePool(logger *slog.Logger, pool *sandbox.Pool) {
+func closePools(logger *slog.Logger, pools *sandbox.PoolSet) {
 	closeContext, cancel := context.WithTimeout(context.Background(), poolCloseTimeout)
 	defer cancel()
 
-	if closeError := pool.Close(closeContext); closeError != nil {
-		logger.Warn("failed to close sandbox pool", "error", closeError)
+	if closeError := pools.Close(closeContext); closeError != nil {
+		logger.Warn("failed to close sandbox pools", "error", closeError)
 	}
 }
 
