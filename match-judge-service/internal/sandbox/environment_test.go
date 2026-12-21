@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -21,12 +22,17 @@ func TestBuiltinEnvironments(t *testing.T) {
 	assertStringSliceEquals(t, []string{"python3", "main.py"}, environments["python"].RunCommand)
 	assertIntegerEquals(t, 128, int(environments["python"].MemoryLimitMB))
 	assertBooleanEquals(t, true, len(environments["python"].BuildCommand) == 0)
+	pythonSDKSource, hasPythonSDK := environments["python"].SDKFiles["abg.py"]
+	assertBooleanEquals(t, true, hasPythonSDK)
+	assertBooleanEquals(t, true, strings.Contains(string(pythonSDKSource), "class Bot:"))
+	assertIntegerEquals(t, 1, len(environments["python"].SDKFiles))
 
 	assertStringEquals(t, "abg-sandbox-javascript:latest", environments["javascript"].ImageName)
 	assertStringEquals(t, "main.js", environments["javascript"].EntryFileName)
 	assertStringSliceEquals(t, []string{"node", "main.js"}, environments["javascript"].RunCommand)
 	assertIntegerEquals(t, 256, int(environments["javascript"].MemoryLimitMB))
 	assertBooleanEquals(t, true, len(environments["javascript"].BuildCommand) == 0)
+	assertIntegerEquals(t, 0, len(environments["javascript"].SDKFiles))
 
 	cppEnvironment := environments["cpp"]
 	assertStringEquals(t, "abg-sandbox-cpp:latest", cppEnvironment.ImageName)
@@ -35,6 +41,7 @@ func TestBuiltinEnvironments(t *testing.T) {
 	assertStringSliceEquals(t, []string{"./main"}, cppEnvironment.RunCommand)
 	assertIntegerEquals(t, 512, int(cppEnvironment.MemoryLimitMB))
 	assertBooleanEquals(t, true, cppEnvironment.BuildTimeout > 0)
+	assertIntegerEquals(t, 0, len(cppEnvironment.SDKFiles))
 }
 
 func TestIsSupportedLanguage(t *testing.T) {

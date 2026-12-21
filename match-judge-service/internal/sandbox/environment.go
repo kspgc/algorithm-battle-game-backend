@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/docker/docker/api/types/container"
+	"match-judge-service/sdk"
 )
 
 const (
@@ -38,6 +39,7 @@ var (
 		ImageName:       "abg-sandbox-python:latest",
 		WorkingDir:      defaultWorkingDir,
 		EntryFileName:   "main.py",
+		SDKFiles:        sdk.PythonFiles(),
 		RunCommand:      []string{"python3", "main.py"},
 		Cmd:             []string{"sleep", "infinity"},
 		MemoryLimitMB:   128,
