@@ -43,7 +43,10 @@ func (pool *Pool) newSandbox(containerID string) *Sandbox {
 		workingDir:    pool.environment.resolvedWorkingDir(),
 		entryFileName: pool.environment.EntryFileName,
 		sdkFiles:      pool.environment.SDKFiles,
+		buildCommand:  pool.environment.BuildCommand,
+		buildTimeout:  pool.environment.resolvedBuildTimeout(),
 		runCommand:    pool.environment.RunCommand,
+		owner:         pool,
 	}
 }
 

@@ -4,14 +4,16 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/docker/docker/api/types/container"
 )
 
 const (
-	bytesPerMB        = 1024 * 1024
-	nanoCPUsPerCore   = 1_000_000_000
-	defaultWorkingDir = "/workspace"
+	bytesPerMB          = 1024 * 1024
+	nanoCPUsPerCore     = 1_000_000_000
+	defaultWorkingDir   = "/workspace"
+	defaultBuildTimeout = 10 * time.Second
 )
 
 type SandboxEnvironmentConfig struct {
@@ -20,6 +22,8 @@ type SandboxEnvironmentConfig struct {
 	WorkingDir      string
 	EntryFileName   string
 	SDKFiles        map[string][]byte
+	BuildCommand    []string
+	BuildTimeout    time.Duration
 	RunCommand      []string
 	Cmd             []string
 	MemoryLimitMB   int64
@@ -37,11 +41,54 @@ var (
 		RunCommand:      []string{"python3", "main.py"},
 		Cmd:             []string{"sleep", "infinity"},
 		MemoryLimitMB:   128,
-		CPUQuotaCores:   0.5,
+		CPUQuotaCores:   1.0,
+		MaxProcessCount: 64,
+		NetworkDisabled: true,
+	}
+
+	JavaScriptEnvironment = SandboxEnvironmentConfig{
+		Name:            "javascript",
+		ImageName:       "node:22-bookworm-slim",
+		WorkingDir:      defaultWorkingDir,
+		EntryFileName:   "main.js",
+		RunCommand:      []string{"node", "main.js"},
+		Cmd:             []string{"sleep", "infinity"},
+		MemoryLimitMB:   256,
+		CPUQuotaCores:   1.0,
+		MaxProcessCount: 64,
+		NetworkDisabled: true,
+	}
+
+	CppEnvironment = SandboxEnvironmentConfig{
+		Name:            "cpp",
+		ImageName:       "gcc:14-bookworm",
+		WorkingDir:      defaultWorkingDir,
+		EntryFileName:   "main.cpp",
+		BuildCommand:    []string{"g++", "-std=c++20", "-O2", "-pipe", "-o", "main", "main.cpp"},
+		BuildTimeout:    defaultBuildTimeout,
+		RunCommand:      []string{"./main"},
+		Cmd:             []string{"sleep", "infinity"},
+		MemoryLimitMB:   512,
+		CPUQuotaCores:   1.0,
 		MaxProcessCount: 64,
 		NetworkDisabled: true,
 	}
 )
+
+// BuiltinEnvironments 回傳裁判支援的語言環境設定。
+func BuiltinEnvironments() map[string]SandboxEnvironmentConfig {
+	return map[string]SandboxEnvironmentConfig{
+		PythonEnvironment.Name:     PythonEnvironment,
+		JavaScriptEnvironment.Name: JavaScriptEnvironment,
+		CppEnvironment.Name:        CppEnvironment,
+	}
+}
+
+// IsSupportedLanguage 回傳語言是否為裁判支援的內建環境。
+func IsSupportedLanguage(language string) bool {
+	_, exists := BuiltinEnvironments()[language]
+	return exists
+}
 
 func (config SandboxEnvironmentConfig) toDockerConfigs() (*container.Config, *container.HostConfig, error) {
 	if err := config.validate(); err != nil {
@@ -116,4 +163,11 @@ func (config SandboxEnvironmentConfig) resolvedCmd() []string {
 		return []string{"sleep", "infinity"}
 	}
 	return config.Cmd
+}
+
+func (config SandboxEnvironmentConfig) resolvedBuildTimeout() time.Duration {
+	if config.BuildTimeout <= 0 {
+		return defaultBuildTimeout
+	}
+	return config.BuildTimeout
 }
