@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/docker/docker/client"
 )
@@ -72,11 +73,25 @@ func closePools(ctx context.Context, pools map[string]*Pool) error {
 	}
 	slices.Sort(languages)
 
-	errs := make([]error, 0)
+	var (
+		waitGroup sync.WaitGroup
+		errLock   sync.Mutex
+		errs      = make([]error, 0)
+	)
+
 	for _, language := range languages {
-		if closeError := pools[language].Close(ctx); closeError != nil {
-			errs = append(errs, fmt.Errorf("close %s pool: %w", language, closeError))
-		}
+		waitGroup.Add(1)
+		go func(language string) {
+			defer waitGroup.Done()
+
+			if closeError := pools[language].Close(ctx); closeError != nil {
+				errLock.Lock()
+				errs = append(errs, fmt.Errorf("close %s pool: %w", language, closeError))
+				errLock.Unlock()
+			}
+		}(language)
 	}
+
+	waitGroup.Wait()
 	return errors.Join(errs...)
 }
