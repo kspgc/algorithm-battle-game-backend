@@ -8,6 +8,9 @@ var pythonSource []byte
 //go:embed javascript/abg.js
 var javascriptSource []byte
 
+//go:embed cpp/abg.hpp
+var cppSource []byte
+
 // PythonFiles returns the SDK files injected into a Python sandbox workspace.
 func PythonFiles() map[string][]byte {
 	return map[string][]byte{
@@ -19,5 +22,12 @@ func PythonFiles() map[string][]byte {
 func JavaScriptFiles() map[string][]byte {
 	return map[string][]byte{
 		"abg.js": javascriptSource,
+	}
+}
+
+// CppFiles returns the SDK files injected into a C++ sandbox workspace.
+func CppFiles() map[string][]byte {
+	return map[string][]byte{
+		"abg.hpp": cppSource,
 	}
 }

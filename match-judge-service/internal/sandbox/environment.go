@@ -67,6 +67,7 @@ var (
 		ImageName:       "abg-sandbox-cpp:latest",
 		WorkingDir:      defaultWorkingDir,
 		EntryFileName:   "main.cpp",
+		SDKFiles:        sdk.CppFiles(),
 		BuildCommand:    []string{"g++", "-std=c++20", "-O2", "-pipe", "-o", "main", "main.cpp"},
 		BuildTimeout:    defaultBuildTimeout,
 		RunCommand:      []string{"./main"},

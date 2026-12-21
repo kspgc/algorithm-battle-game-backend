@@ -44,7 +44,10 @@ func TestBuiltinEnvironments(t *testing.T) {
 	assertStringSliceEquals(t, []string{"./main"}, cppEnvironment.RunCommand)
 	assertIntegerEquals(t, 512, int(cppEnvironment.MemoryLimitMB))
 	assertBooleanEquals(t, true, cppEnvironment.BuildTimeout > 0)
-	assertIntegerEquals(t, 0, len(cppEnvironment.SDKFiles))
+	cppSDKSource, hasCppSDK := cppEnvironment.SDKFiles["abg.hpp"]
+	assertBooleanEquals(t, true, hasCppSDK)
+	assertBooleanEquals(t, true, strings.Contains(string(cppSDKSource), "class Bot"))
+	assertIntegerEquals(t, 1, len(cppEnvironment.SDKFiles))
 }
 
 func TestIsSupportedLanguage(t *testing.T) {
