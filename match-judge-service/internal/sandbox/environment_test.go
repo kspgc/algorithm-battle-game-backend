@@ -16,20 +16,20 @@ func TestBuiltinEnvironments(t *testing.T) {
 		assertBooleanEquals(t, true, environment.NetworkDisabled)
 	}
 
-	assertStringEquals(t, "python:3.13-slim", environments["python"].ImageName)
+	assertStringEquals(t, "abg-sandbox-python:latest", environments["python"].ImageName)
 	assertStringEquals(t, "main.py", environments["python"].EntryFileName)
 	assertStringSliceEquals(t, []string{"python3", "main.py"}, environments["python"].RunCommand)
 	assertIntegerEquals(t, 128, int(environments["python"].MemoryLimitMB))
 	assertBooleanEquals(t, true, len(environments["python"].BuildCommand) == 0)
 
-	assertStringEquals(t, "node:22-bookworm-slim", environments["javascript"].ImageName)
+	assertStringEquals(t, "abg-sandbox-javascript:latest", environments["javascript"].ImageName)
 	assertStringEquals(t, "main.js", environments["javascript"].EntryFileName)
 	assertStringSliceEquals(t, []string{"node", "main.js"}, environments["javascript"].RunCommand)
 	assertIntegerEquals(t, 256, int(environments["javascript"].MemoryLimitMB))
 	assertBooleanEquals(t, true, len(environments["javascript"].BuildCommand) == 0)
 
 	cppEnvironment := environments["cpp"]
-	assertStringEquals(t, "gcc:14-bookworm", cppEnvironment.ImageName)
+	assertStringEquals(t, "abg-sandbox-cpp:latest", cppEnvironment.ImageName)
 	assertStringEquals(t, "main.cpp", cppEnvironment.EntryFileName)
 	assertStringSliceEquals(t, []string{"g++", "-std=c++20", "-O2", "-pipe", "-o", "main", "main.cpp"}, cppEnvironment.BuildCommand)
 	assertStringSliceEquals(t, []string{"./main"}, cppEnvironment.RunCommand)
