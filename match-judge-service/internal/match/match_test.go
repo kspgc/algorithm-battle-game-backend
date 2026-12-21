@@ -312,7 +312,23 @@ func TestCaptureClientStderr(testingObject *testing.T) {
 	playerOne := bot.NewClient(&mockProcess{stderr: "player one log"})
 	playerTwo := bot.NewClient(&mockProcess{stderr: "player two log"})
 
-	captureClientStderr(replay, playerOne, playerTwo)
+	captureClientStderr(replay, playerOne, playerTwo, true)
+
+	if replay.PlayerOneStderr != "player one log" {
+		testingObject.Fatalf("unexpected player one stderr: %q", replay.PlayerOneStderr)
+	}
+	if replay.PlayerTwoStderr != "player two log" {
+		testingObject.Fatalf("unexpected player two stderr: %q", replay.PlayerTwoStderr)
+	}
+}
+
+func TestCaptureClientStderrWithSwappedSides(testingObject *testing.T) {
+	replay := &Replay{}
+	// 第 2 局：藍方是玩家二、紅方是玩家一
+	blueClient := bot.NewClient(&mockProcess{stderr: "player two log"})
+	redClient := bot.NewClient(&mockProcess{stderr: "player one log"})
+
+	captureClientStderr(replay, blueClient, redClient, false)
 
 	if replay.PlayerOneStderr != "player one log" {
 		testingObject.Fatalf("unexpected player one stderr: %q", replay.PlayerOneStderr)
@@ -497,7 +513,7 @@ func TestInitializePlayersForfeitAndCancel(t *testing.T) {
 	p1 := bot.NewClient(&mockProcess{responses: []string{"bad"}})
 	p2 := bot.NewClient(&mockProcess{responses: []string{"th tw la"}})
 
-	finished, err := initializePlayers(context.Background(), p1, p2, state, replay)
+	finished, err := initializePlayers(context.Background(), p1, p2, state, replay, true)
 	if err != nil || !finished {
 		t.Fatalf("expected forfeit finished=true err=nil, got finished=%v err=%v", finished, err)
 	}
@@ -509,7 +525,7 @@ func TestInitializePlayersForfeitAndCancel(t *testing.T) {
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 	replay2 := &Replay{Log: make([][]ActionLog, 0)}
-	finished, err = initializePlayers(canceledCtx, p1, p2, NewMatchState(), replay2)
+	finished, err = initializePlayers(canceledCtx, p1, p2, NewMatchState(), replay2, true)
 	if !errors.Is(err, context.Canceled) || finished {
 		t.Fatalf("expected context.Canceled without forfeit, got finished=%v err=%v", finished, err)
 	}
