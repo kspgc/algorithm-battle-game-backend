@@ -119,7 +119,7 @@ func (worker *Worker) executeSafely(ctx context.Context, task MatchTaskMessage) 
 		}
 	}()
 
-	return worker.executeMatch(context.WithoutCancel(ctx), task)
+	return worker.executeMatch(ctx, task)
 }
 
 // === === === === === === === === === === === === === === === === === === === === === === ===
