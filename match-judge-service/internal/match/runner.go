@@ -97,6 +97,42 @@ func (runner *Runner) RunGame(
 	return *replay, nil
 }
 
+type sideAssignments struct {
+	blueCode        string
+	redCode         string
+	blueLanguage    string
+	redLanguage     string
+	blueLabel       string
+	redLabel        string
+	blueIsPlayerOne bool
+}
+
+func assignmentsForBluePlayer(
+	task worker.MatchTaskMessage,
+	bluePlayer worker.PlayerSide,
+) sideAssignments {
+	if bluePlayer == worker.PlayerSideOne {
+		return sideAssignments{
+			blueCode:        task.PlayerOneCode,
+			redCode:         task.PlayerTwoCode,
+			blueLanguage:    task.PlayerOneLanguage,
+			redLanguage:     task.PlayerTwoLanguage,
+			blueLabel:       "player one",
+			redLabel:        "player two",
+			blueIsPlayerOne: true,
+		}
+	}
+	return sideAssignments{
+		blueCode:        task.PlayerTwoCode,
+		redCode:         task.PlayerOneCode,
+		blueLanguage:    task.PlayerTwoLanguage,
+		redLanguage:     task.PlayerOneLanguage,
+		blueLabel:       "player two",
+		redLabel:        "player one",
+		blueIsPlayerOne: false,
+	}
+}
+
 // 實際對局流程
 func (runner *Runner) runMatch(
 	ctx context.Context,
@@ -105,60 +141,50 @@ func (runner *Runner) runMatch(
 	state *MatchState,
 	replay *Replay,
 ) error {
-	blueIsPlayerOne := bluePlayer == worker.PlayerSideOne
-	blueCode := task.PlayerOneCode
-	redCode := task.PlayerTwoCode
-	blueLabel := "player one"
-	redLabel := "player two"
-	if !blueIsPlayerOne {
-		blueCode = task.PlayerTwoCode
-		redCode = task.PlayerOneCode
-		blueLabel = "player two"
-		redLabel = "player one"
-	}
+	assignments := assignmentsForBluePlayer(task, bluePlayer)
 
 	// 1. 取得 Sandbox
-	playerOneSandbox, playerTwoSandbox, err :=
-		runner.acquireSandboxes(ctx, task)
+	blueSandbox, redSandbox, err :=
+		runner.acquireSandboxes(ctx, assignments.blueLanguage, assignments.redLanguage)
 
 	if err != nil {
 		return newMatchError(worker.MatchResultErrorCodeSandboxAcquireFailed, err)
 	}
 
-	defer runner.pools.Release(playerOneSandbox)
-	defer runner.pools.Release(playerTwoSandbox)
+	defer runner.pools.Release(blueSandbox)
+	defer runner.pools.Release(redSandbox)
 
 	// 2. 啟動玩家程式
 	blueClient, err := startClient(
 		ctx,
-		playerOneSandbox,
-		blueCode,
+		blueSandbox,
+		assignments.blueCode,
 	)
 	if err != nil {
 		if buildError, isBuildError := asBuildError(err); isBuildError {
-			setPlayerStderr(replay, blueIsPlayerOne, buildError.Output, "")
-			setForfeitResult(replay, SideBlue, fmt.Errorf("%s build failed: %w", blueLabel, buildError))
+			setPlayerStderr(replay, assignments.blueIsPlayerOne, buildError.Output, "")
+			setForfeitResult(replay, SideBlue, fmt.Errorf("%s build failed: %w", assignments.blueLabel, buildError))
 			return nil
 		}
-		return newMatchError(worker.MatchResultErrorCodeBotStartFailed, fmt.Errorf("%s: %w", blueLabel, err))
+		return newMatchError(worker.MatchResultErrorCodeBotStartFailed, fmt.Errorf("%s: %w", assignments.blueLabel, err))
 	}
 	defer blueClient.Close()
 
 	redClient, err := startClient(
 		ctx,
-		playerTwoSandbox,
-		redCode,
+		redSandbox,
+		assignments.redCode,
 	)
 	if err != nil {
 		if buildError, isBuildError := asBuildError(err); isBuildError {
-			setPlayerStderr(replay, blueIsPlayerOne, blueClient.Stderr(), buildError.Output)
-			setForfeitResult(replay, SideRed, fmt.Errorf("%s build failed: %w", redLabel, buildError))
+			setPlayerStderr(replay, assignments.blueIsPlayerOne, blueClient.Stderr(), buildError.Output)
+			setForfeitResult(replay, SideRed, fmt.Errorf("%s build failed: %w", assignments.redLabel, buildError))
 			return nil
 		}
-		return newMatchError(worker.MatchResultErrorCodeBotStartFailed, fmt.Errorf("%s: %w", redLabel, err))
+		return newMatchError(worker.MatchResultErrorCodeBotStartFailed, fmt.Errorf("%s: %w", assignments.redLabel, err))
 	}
 	defer redClient.Close()
-	defer captureClientStderr(replay, blueClient, redClient, blueIsPlayerOne)
+	defer captureClientStderr(replay, blueClient, redClient, assignments.blueIsPlayerOne)
 
 	// 3. 初始化雙方
 	finished, err := initializePlayers(
@@ -167,7 +193,7 @@ func (runner *Runner) runMatch(
 		redClient,
 		state,
 		replay,
-		blueIsPlayerOne,
+		assignments.blueIsPlayerOne,
 	)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -196,10 +222,11 @@ func (runner *Runner) runMatch(
 	return nil
 }
 
-// 取得兩個 Sandbox
+// 取得兩個 Sandbox（依藍方／紅方實際玩家語言）
 func (runner *Runner) acquireSandboxes(
 	ctx context.Context,
-	task worker.MatchTaskMessage,
+	blueLanguage string,
+	redLanguage string,
 ) (*sandbox.Sandbox, *sandbox.Sandbox, error) {
 
 	acquireCtx, cancel := context.WithTimeout(
@@ -208,18 +235,18 @@ func (runner *Runner) acquireSandboxes(
 	)
 	defer cancel()
 
-	playerOne, err := runner.pools.Acquire(acquireCtx, task.PlayerOneLanguage)
+	blueSandbox, err := runner.pools.Acquire(acquireCtx, blueLanguage)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	playerTwo, err := runner.pools.Acquire(acquireCtx, task.PlayerTwoLanguage)
+	redSandbox, err := runner.pools.Acquire(acquireCtx, redLanguage)
 	if err != nil {
-		runner.pools.Release(playerOne)
+		runner.pools.Release(blueSandbox)
 		return nil, nil, err
 	}
 
-	return playerOne, playerTwo, nil
+	return blueSandbox, redSandbox, nil
 }
 
 // 啟動玩家程式
