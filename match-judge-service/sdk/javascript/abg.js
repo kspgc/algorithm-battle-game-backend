@@ -133,6 +133,7 @@ const ActionKind = Object.freeze({
   PUSH: "push",
   PULL: "pull",
   EXPLOSION: "explosion",
+  PASS: "pass",
   parse(value) {
     if (typeof value !== "string") {
       throw new Error(`invalid action kind: ${String(value)}`);
@@ -202,15 +203,45 @@ const SPAWN_POSITIONS = Object.freeze([
 ]);
 
 const ALLOWED_ACTIONS_BY_UNIT = new Map([
-  [UnitName.TH, new Set([ActionKind.MOVE])],
-  [UnitName.TW0, new Set([ActionKind.MOVE, ActionKind.ATTACK])],
-  [UnitName.TW1, new Set([ActionKind.MOVE, ActionKind.ATTACK])],
-  [UnitName.LA, new Set([ActionKind.MOVE, ActionKind.ATTACK])],
-  [UnitName.PU, new Set([ActionKind.MOVE, ActionKind.ATTACK, ActionKind.PULL])],
-  [UnitName.TA, new Set([ActionKind.MOVE, ActionKind.ATTACK, ActionKind.PUSH])],
+  [UnitName.TH, new Set([ActionKind.MOVE, ActionKind.PASS])],
+  [
+    UnitName.TW0,
+    new Set([ActionKind.MOVE, ActionKind.ATTACK, ActionKind.PASS]),
+  ],
+  [
+    UnitName.TW1,
+    new Set([ActionKind.MOVE, ActionKind.ATTACK, ActionKind.PASS]),
+  ],
+  [
+    UnitName.LA,
+    new Set([ActionKind.MOVE, ActionKind.ATTACK, ActionKind.PASS]),
+  ],
+  [
+    UnitName.PU,
+    new Set([
+      ActionKind.MOVE,
+      ActionKind.ATTACK,
+      ActionKind.PULL,
+      ActionKind.PASS,
+    ]),
+  ],
+  [
+    UnitName.TA,
+    new Set([
+      ActionKind.MOVE,
+      ActionKind.ATTACK,
+      ActionKind.PUSH,
+      ActionKind.PASS,
+    ]),
+  ],
   [
     UnitName.MA,
-    new Set([ActionKind.MOVE, ActionKind.ATTACK, ActionKind.EXPLOSION]),
+    new Set([
+      ActionKind.MOVE,
+      ActionKind.ATTACK,
+      ActionKind.EXPLOSION,
+      ActionKind.PASS,
+    ]),
   ],
 ]);
 
@@ -220,7 +251,14 @@ class Action {
     const direction = options.direction ?? null;
     const position = options.position ?? null;
 
-    if (parsedKind === ActionKind.EXPLOSION) {
+    if (parsedKind === ActionKind.PASS) {
+      if (direction !== null) {
+        throw new Error("pass does not take a direction");
+      }
+      if (position !== null) {
+        throw new Error("pass does not take a position");
+      }
+    } else if (parsedKind === ActionKind.EXPLOSION) {
       if (direction !== null) {
         throw new Error("explosion does not take a direction");
       }
@@ -238,7 +276,9 @@ class Action {
 
     this.kind = parsedKind;
     this.direction =
-      parsedKind === ActionKind.EXPLOSION ? null : Direction.parse(direction);
+      parsedKind === ActionKind.EXPLOSION || parsedKind === ActionKind.PASS
+        ? null
+        : Direction.parse(direction);
     this.position = parsedKind === ActionKind.EXPLOSION ? position : null;
     Object.freeze(this);
   }
@@ -266,6 +306,10 @@ class Action {
     return new Action(ActionKind.EXPLOSION, { position });
   }
 
+  static pass() {
+    return new Action(ActionKind.PASS);
+  }
+
   toCommand(unitName) {
     const parsedUnitName = UnitName.parse(unitName);
     const allowedActions = ALLOWED_ACTIONS_BY_UNIT.get(parsedUnitName);
@@ -275,6 +319,9 @@ class Action {
       );
     }
 
+    if (this.kind === ActionKind.PASS) {
+      return "pass";
+    }
     if (this.kind === ActionKind.EXPLOSION) {
       return `explosion ${this.position.x} ${this.position.y}`;
     }

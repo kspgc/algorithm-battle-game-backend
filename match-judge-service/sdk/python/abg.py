@@ -175,6 +175,7 @@ class ActionKind(str, Enum):
     PUSH = "push"
     PULL = "pull"
     EXPLOSION = "explosion"
+    PASS = "pass"
 
 
 @dataclass(frozen=True, order=True)
@@ -201,13 +202,19 @@ GOAL_POSITIONS = frozenset(
 SPAWN_POSITIONS = frozenset({Position(0, 2), Position(0, 3), Position(0, 4)})
 
 _ALLOWED_ACTIONS_BY_UNIT = {
-    UnitName.TH: frozenset({ActionKind.MOVE}),
-    UnitName.TW0: frozenset({ActionKind.MOVE, ActionKind.ATTACK}),
-    UnitName.TW1: frozenset({ActionKind.MOVE, ActionKind.ATTACK}),
-    UnitName.LA: frozenset({ActionKind.MOVE, ActionKind.ATTACK}),
-    UnitName.PU: frozenset({ActionKind.MOVE, ActionKind.ATTACK, ActionKind.PULL}),
-    UnitName.TA: frozenset({ActionKind.MOVE, ActionKind.ATTACK, ActionKind.PUSH}),
-    UnitName.MA: frozenset({ActionKind.MOVE, ActionKind.ATTACK, ActionKind.EXPLOSION}),
+    UnitName.TH: frozenset({ActionKind.MOVE, ActionKind.PASS}),
+    UnitName.TW0: frozenset({ActionKind.MOVE, ActionKind.ATTACK, ActionKind.PASS}),
+    UnitName.TW1: frozenset({ActionKind.MOVE, ActionKind.ATTACK, ActionKind.PASS}),
+    UnitName.LA: frozenset({ActionKind.MOVE, ActionKind.ATTACK, ActionKind.PASS}),
+    UnitName.PU: frozenset(
+        {ActionKind.MOVE, ActionKind.ATTACK, ActionKind.PULL, ActionKind.PASS}
+    ),
+    UnitName.TA: frozenset(
+        {ActionKind.MOVE, ActionKind.ATTACK, ActionKind.PUSH, ActionKind.PASS}
+    ),
+    UnitName.MA: frozenset(
+        {ActionKind.MOVE, ActionKind.ATTACK, ActionKind.EXPLOSION, ActionKind.PASS}
+    ),
 }
 
 
@@ -220,6 +227,13 @@ class Action:
     def __post_init__(self) -> None:
         if not isinstance(self.kind, ActionKind):
             raise ValueError(f"invalid action kind: {self.kind!r}")
+
+        if self.kind is ActionKind.PASS:
+            if self.direction is not None:
+                raise ValueError("pass does not take a direction")
+            if self.position is not None:
+                raise ValueError("pass does not take a position")
+            return
 
         if self.kind is ActionKind.EXPLOSION:
             if self.direction is not None:
@@ -259,6 +273,10 @@ class Action:
             )
         return cls(ActionKind.EXPLOSION, position=position)
 
+    @classmethod
+    def pass_(cls) -> Action:
+        return cls(ActionKind.PASS)
+
     def to_command(self, unit_name: UnitName | str) -> str:
         parsed_unit_name = UnitName.parse(unit_name)
         allowed_actions = _ALLOWED_ACTIONS_BY_UNIT[parsed_unit_name]
@@ -266,6 +284,9 @@ class Action:
             raise ValueError(
                 f"unit {parsed_unit_name.value!r} cannot perform action {self.kind.value!r}"
             )
+
+        if self.kind is ActionKind.PASS:
+            return "pass"
 
         if self.kind is ActionKind.EXPLOSION:
             position = self.position

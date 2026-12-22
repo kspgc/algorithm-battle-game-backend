@@ -8,6 +8,7 @@ from unittest import mock
 import abg
 from abg import (
     Action,
+    ActionKind,
     Bot,
     Direction,
     ExplosionMarker,
@@ -105,6 +106,14 @@ class ActionTest(unittest.TestCase):
             Action.explosion(Position(12, 3)).to_command(UnitName.MA),
             "explosion 12 3",
         )
+        for unit_name in UnitName:
+            self.assertEqual(Action.pass_().to_command(unit_name), "pass")
+
+    def test_rejects_invalid_pass_arguments(self):
+        with self.assertRaises(ValueError):
+            Action(ActionKind.PASS, direction=Direction.UP)
+        with self.assertRaises(ValueError):
+            Action(ActionKind.PASS, position=Position(0, 2))
 
     def test_rejects_action_not_allowed_for_unit(self):
         with self.assertRaises(ValueError):

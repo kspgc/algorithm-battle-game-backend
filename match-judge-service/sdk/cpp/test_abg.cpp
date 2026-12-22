@@ -55,6 +55,17 @@ void testActionCommands() {
     assert(
         Action::explosion(Position{12, 3}).toCommand(UnitName::Ma) ==
         "explosion 12 3");
+    for (const UnitName unitName : {
+             UnitName::Th,
+             UnitName::Tw0,
+             UnitName::Tw1,
+             UnitName::La,
+             UnitName::Pu,
+             UnitName::Ta,
+             UnitName::Ma,
+         }) {
+        assert(Action::pass().toCommand(unitName) == "pass");
+    }
 
     assertThrowsInvalidArgument([&]() {
         Action::attack(Direction::Up).toCommand(UnitName::Th);

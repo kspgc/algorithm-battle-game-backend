@@ -82,7 +82,13 @@ test("Action serializes commands", () => {
     Action.explosion(new Position(12, 3)).toCommand(UnitName.MA),
     "explosion 12 3"
   );
+  for (const unitName of Object.values(UnitName)) {
+    if (typeof unitName === "string") {
+      assert.equal(Action.pass().toCommand(unitName), "pass");
+    }
+  }
   assert.equal(ActionKind.parse("move"), ActionKind.MOVE);
+  assert.equal(ActionKind.parse("pass"), ActionKind.PASS);
 });
 
 test("Action rejects actions not allowed for unit", () => {
@@ -100,8 +106,16 @@ test("Action rejects actions not allowed for unit", () => {
   );
 });
 
-test("Action rejects invalid explosion arguments", () => {
+test("Action rejects invalid explosion and pass arguments", () => {
   assert.throws(() => Action.explosion([12, 3]), TypeError);
+  assert.throws(
+    () => new Action(ActionKind.PASS, { direction: Direction.UP }),
+    /does not take a direction/
+  );
+  assert.throws(
+    () => new Action(ActionKind.PASS, { position: new Position(0, 2) }),
+    /does not take a position/
+  );
 });
 
 test("GameState parses units and explosion markers", () => {

@@ -53,6 +53,7 @@ enum class ActionKind {
     Push,
     Pull,
     Explosion,
+    Pass,
 };
 
 inline std::string trim(std::string_view text) {
@@ -344,6 +345,10 @@ public:
         return Action(ActionKind::Explosion, std::nullopt, position);
     }
 
+    static Action pass() {
+        return Action(ActionKind::Pass, std::nullopt, std::nullopt);
+    }
+
     ActionKind kind() const {
         return kind_;
     }
@@ -361,6 +366,9 @@ public:
             throw std::invalid_argument(
                 "unit \"" + toString(unitName) + "\" cannot perform action \"" +
                 actionKindName(kind_) + "\"");
+        }
+        if (kind_ == ActionKind::Pass) {
+            return "pass";
         }
         if (kind_ == ActionKind::Explosion) {
             if (!position_.has_value()) {
@@ -381,7 +389,14 @@ private:
         std::optional<Direction> direction,
         std::optional<Position> position)
         : kind_(kind), direction_(direction), position_(position) {
-        if (kind_ == ActionKind::Explosion) {
+        if (kind_ == ActionKind::Pass) {
+            if (direction_.has_value()) {
+                throw std::invalid_argument("pass does not take a direction");
+            }
+            if (position_.has_value()) {
+                throw std::invalid_argument("pass does not take a position");
+            }
+        } else if (kind_ == ActionKind::Explosion) {
             if (direction_.has_value()) {
                 throw std::invalid_argument("explosion does not take a direction");
             }
@@ -410,11 +425,16 @@ private:
                 return "pull";
             case ActionKind::Explosion:
                 return "explosion";
+            case ActionKind::Pass:
+                return "pass";
         }
         throw std::invalid_argument("invalid action kind");
     }
 
     static bool isActionAllowed(UnitName unitName, ActionKind kind) {
+        if (kind == ActionKind::Pass) {
+            return true;
+        }
         if (unitName == UnitName::Th) {
             return kind == ActionKind::Move;
         }
