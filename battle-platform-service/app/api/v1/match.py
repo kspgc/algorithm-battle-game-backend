@@ -33,14 +33,15 @@ def list_matches(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     status: MatchStatus | None = None,
-    mine: bool = False,
+    user_id: int | None = None,
 ) -> MatchListResponse:
-    """列出對局（所有已登入使用者可見）。"""
+    """列出對局（管理員可看全部，一般使用者僅能看自己的對局）。"""
     matches, total = service.list_matches(
+        current_user=current_user,
         limit=limit,
         offset=offset,
         status=status,
-        mine_user_id=current_user.uid if mine else None,
+        user_id=user_id,
     )
     return MatchListResponse(
         items=[build_match_summary(match) for match in matches],

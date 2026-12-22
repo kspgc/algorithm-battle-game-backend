@@ -73,23 +73,29 @@ class MatchService:
     def list_matches(
         self,
         *,
+        current_user: User,
         limit: int,
         offset: int,
         status: MatchStatus | None = None,
-        mine_user_id: int | None = None,
+        user_id: int | None = None,
     ) -> tuple[list[Match], int]:
+        if current_user.is_operator_or_admin:
+            target_user_id = user_id
+        else:
+            target_user_id = current_user.id
+
         matches = self._match_repository.list_matches(
             limit=limit,
             offset=offset,
             status=status,
-            mine_user_id=mine_user_id,
+            mine_user_id=target_user_id,
         )
         total = self._match_repository.count_matches(
             status=status,
-            mine_user_id=mine_user_id,
+            mine_user_id=target_user_id,
         )
         return matches, total
-
+    
     def get_match(self, match_id: str) -> Match:
         match = self._match_repository.get_by_id(match_id)
         if match is None:
