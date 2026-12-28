@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.v1 import router
+from app.core.config import settings
 from app.core.global_exception_handler import GlobalExceptionHandler
 from app.libs.db import create_db_and_tables
 from app.libs.redis import close_redis, init_redis
@@ -34,7 +35,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="battle-platform-service",
         lifespan=lifespan,
-        debug=True,
+        debug=settings.is_development,
         docs_url="/docs",
         redoc_url="/redoc",
         openapi_url="/openapi.json"
