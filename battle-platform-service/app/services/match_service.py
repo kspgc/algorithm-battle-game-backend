@@ -11,6 +11,13 @@ from app.core.exceptions import (
     MatchNotFoundError,
     MatchNotFinishedError,
 )
+from app.core.preset_bots import (
+    PresetBot,
+    SYSTEM_USER_ID,
+    SYSTEM_USER_NAME,
+    get_preset_bot,
+    is_preset_bot_id,
+)
 from app.models import Bot, Match, User
 from app.models.match import MatchStatus, PlayerSnapshot
 from app.repositories.bot import BotRepository
@@ -57,8 +64,8 @@ class MatchService:
         current_user: User,
         command: MatchCreateRequest,
     ) -> MatchDetail:
-        player_one_bot = self._get_bot_or_raise(command.player_one_bot_id)
-        player_two_bot = self._get_bot_or_raise(command.player_two_bot_id)
+        player_one_bot = self._resolve_match_bot(command.player_one_bot_id)
+        player_two_bot = self._resolve_match_bot(command.player_two_bot_id)
         self._ensure_can_use_bots(
             current_user,
             [player_one_bot, player_two_bot],
@@ -145,8 +152,8 @@ class MatchService:
 
     def _prepare_match(
         self,
-        player_one_bot: Bot,
-        player_two_bot: Bot,
+        player_one_bot: Bot | PresetBot,
+        player_two_bot: Bot | PresetBot,
         seed: int | None,
     ) -> tuple[Match, MatchTaskMessage]:
         resolved_seed = (
@@ -167,8 +174,8 @@ class MatchService:
     def _build_task_message(
         self,
         match: Match,
-        player_one_bot: Bot,
-        player_two_bot: Bot,
+        player_one_bot: Bot | PresetBot,
+        player_two_bot: Bot | PresetBot,
     ) -> MatchTaskMessage:
         return MatchTaskMessage(
             match_id=match.id,
@@ -180,6 +187,14 @@ class MatchService:
             player_two_code=player_two_bot.source_code,
         )
 
+    def _resolve_match_bot(self, bot_id: int) -> Bot | PresetBot:
+        if is_preset_bot_id(bot_id):
+            preset = get_preset_bot(bot_id)
+            if preset is None:
+                raise BotNotFoundError(f"找不到 ID 為 {bot_id} 的預設 Bot")
+            return preset
+        return self._get_bot_or_raise(bot_id)
+
     def _get_bot_or_raise(self, bot_id: int) -> Bot:
         bot = self._bot_repository.get_by_id(bot_id)
         if bot is None:
@@ -189,15 +204,25 @@ class MatchService:
     def _ensure_can_use_bots(
         self,
         current_user: User,
-        bots: list[Bot],
+        bots: list[Bot | PresetBot],
     ) -> None:
         if current_user.is_operator_or_admin:
             return
         for bot in bots:
+            if isinstance(bot, PresetBot):
+                continue
             if bot.owner_id != current_user.uid:
                 raise PermissionError("無權使用他人的 Bot")
 
-    def _snapshot_for_bot(self, bot: Bot) -> PlayerSnapshot:
+    def _snapshot_for_bot(self, bot: Bot | PresetBot) -> PlayerSnapshot:
+        if isinstance(bot, PresetBot):
+            return PlayerSnapshot(
+                bot_id=bot.id,
+                bot_name=bot.name,
+                user_id=SYSTEM_USER_ID,
+                user_name=SYSTEM_USER_NAME,
+                language=bot.language,
+            )
         bot_id = bot.id
         if bot_id is None:
             raise BotNotFoundError("Bot 尚未寫入資料庫")
