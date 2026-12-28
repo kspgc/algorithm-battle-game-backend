@@ -7,7 +7,7 @@ from app.models.bot import Language
 SYSTEM_USER_ID = 0
 SYSTEM_USER_NAME = "system"
 
-_PRESET_BOTS_DIR = Path(__file__).resolve().parent.parent / "preset_bots"
+_PRESET_BOTS_DIR = Path(__file__).resolve().parent
 
 
 @dataclass(frozen=True)
