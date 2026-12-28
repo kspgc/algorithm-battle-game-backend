@@ -57,6 +57,8 @@ class Settings(BaseSettings):
             missing_vars.append("DATABASE_URL (或 db_url)")
         if not self.raw_redis_url:
             missing_vars.append("REDIS_URL (或 redis_url)")
+        if self.app_env == "production" and not self.jwt_key.get_secret_value():
+            missing_vars.append("JWT_KEY")
 
         if missing_vars:
             raise ValueError(f"環境變數中缺少必要的設定: {', '.join(missing_vars)}")
