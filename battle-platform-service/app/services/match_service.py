@@ -86,7 +86,7 @@ class MatchService:
         player_two_bot: Bot,
         seed: int | None = None,
     ) -> MatchDetail:
-        player_one_bot = self._get_bot_or_raise(player_one_bot_id)
+        player_one_bot = self._resolve_match_bot(player_one_bot_id)
         self._ensure_can_use_bots(current_user, [player_one_bot])
         match, task_message = self._prepare_match(
             player_one_bot,
