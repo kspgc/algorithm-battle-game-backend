@@ -80,3 +80,14 @@ def test_settings_without_redis_url_raises_validation_error(
 
     with pytest.raises(ValidationError):
         _ = Settings.model_validate({"DATABASE_URL": DATABASE_URL})
+
+
+def test_production_requires_jwt_key() -> None:
+    with pytest.raises(ValidationError):
+        _ = build_settings(APP_ENV="production", JWT_KEY="")
+
+
+def test_production_accepts_configured_jwt_key() -> None:
+    settings = build_settings(APP_ENV="production", JWT_KEY="secret")
+
+    assert settings.is_development is False
