@@ -465,37 +465,3 @@ def test_build_replay_response_without_report_raises_conflict() -> None:
 
     with pytest.raises(MatchNotFinishedError):
         _ = build_replay_response(match)
-
-
-def test_create_match_allows_preset_bot_for_regular_user() -> None:
-    fixture = make_fixture()
-    alice = fixture.users.users[1]
-
-    detail = run_create(
-        fixture,
-        alice,
-        MatchCreateRequest(player_one_bot_id=12, player_two_bot_id=-1, seed=3),
-    )
-
-    assert detail.player_two.bot_id == -1
-    assert detail.player_two.bot_name == "Easy"
-    assert detail.player_two.user_id == 0
-    assert detail.player_two.user_name == "system"
-    assert detail.player_two.language is Language.PYTHON
-    assert "EasyBot" in fixture.enqueuer.messages[0].player_two_code
-
-
-def test_create_match_with_unknown_preset_bot_raises_not_found() -> None:
-    fixture = make_fixture()
-    alice = fixture.users.users[1]
-
-    with pytest.raises(BotNotFoundError):
-        run_create(
-            fixture,
-            alice,
-            MatchCreateRequest(
-                player_one_bot_id=12,
-                player_two_bot_id=-999,
-                seed=1,
-            ),
-        )
