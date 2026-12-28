@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Query, status
 
-from app.api.deps import BotServiceDep, PresetBotServiceDep
+from app.api.deps import BotServiceDep
 from app.api.security import CurrentUserDep
 from app.models import Bot
 from app.schemas.bot import (
@@ -12,7 +12,6 @@ from app.schemas.bot import (
     BotSummary,
     BotUpdateRequest,
 )
-from app.schemas.preset_bot import PresetBotListResponse
 
 router = APIRouter(prefix="/bots", tags=["Bot"])
 
@@ -40,16 +39,6 @@ def list_bots(
         items=[BotSummary.model_validate(bot) for bot in bots],
         total=total,
     )
-
-
-@router.get("/presets", response_model=PresetBotListResponse)
-def list_preset_bots(
-    current_user: CurrentUserDep,
-    service: PresetBotServiceDep,
-) -> PresetBotListResponse:
-    """列出系統內建的預設 Bot。"""
-    _ = current_user
-    return service.list_presets()
 
 
 @router.get("/{bot_id}", response_model=BotResponse)

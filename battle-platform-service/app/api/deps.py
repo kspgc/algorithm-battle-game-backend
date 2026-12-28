@@ -14,7 +14,6 @@ from app.repositories.user import UserRepository
 from app.services.bot_service import BotService
 from app.services.health_service import HealthCheckService, HealthProbe
 from app.services.match_service import MatchService
-from app.services.preset_bot_service import PresetBotService
 from app.services.shared_bot_service import SharedBotService
 from app.services.user_service import UserService
 
@@ -110,11 +109,3 @@ SharedBotServiceDep = Annotated[
   SharedBotService, Depends(get_shared_bot_service)
 ]
 
-
-def get_preset_bot_service() -> PresetBotService:
-  return PresetBotService()
-
-
-PresetBotServiceDep = Annotated[
-  PresetBotService, Depends(get_preset_bot_service)
-]
