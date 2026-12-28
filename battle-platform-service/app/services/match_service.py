@@ -57,14 +57,49 @@ class MatchService:
         current_user: User,
         command: MatchCreateRequest,
     ) -> MatchDetail:
-        match, task_message = self._prepare_match(current_user, command)
+        player_one_bot = self._get_bot_or_raise(command.player_one_bot_id)
+        player_two_bot = self._get_bot_or_raise(command.player_two_bot_id)
+        self._ensure_can_use_bots(
+            current_user,
+            [player_one_bot, player_two_bot],
+        )
+        match, task_message = self._prepare_match(
+            player_one_bot,
+            player_two_bot,
+            command.seed,
+        )
+        await self._enqueue_or_fail(match, task_message)
+        return build_match_detail(match)
+
+    async def create_challenge_match(
+        self,
+        current_user: User,
+        *,
+        player_one_bot_id: int,
+        player_two_bot: Bot,
+        seed: int | None = None,
+    ) -> MatchDetail:
+        player_one_bot = self._get_bot_or_raise(player_one_bot_id)
+        self._ensure_can_use_bots(current_user, [player_one_bot])
+        match, task_message = self._prepare_match(
+            player_one_bot,
+            player_two_bot,
+            seed,
+        )
+        await self._enqueue_or_fail(match, task_message)
+        return build_match_detail(match)
+
+    async def _enqueue_or_fail(
+        self,
+        match: Match,
+        task_message: MatchTaskMessage,
+    ) -> None:
         try:
             await self._enqueue_match_task(task_message)
         except Exception:
             logger.exception(f"對局 {match.id} 寫入佇列失敗")
             self.mark_enqueue_failed(match)
             raise EnqueueFailedError("佇列寫入失敗")
-        return build_match_detail(match)
 
     def mark_enqueue_failed(self, match: Match) -> None:
         if match.mark_failed("enqueue_failed"):
@@ -110,23 +145,17 @@ class MatchService:
 
     def _prepare_match(
         self,
-        current_user: User,
-        command: MatchCreateRequest,
+        player_one_bot: Bot,
+        player_two_bot: Bot,
+        seed: int | None,
     ) -> tuple[Match, MatchTaskMessage]:
-        player_one_bot = self._get_bot_or_raise(command.player_one_bot_id)
-        player_two_bot = self._get_bot_or_raise(command.player_two_bot_id)
-        self._ensure_can_use_bots(
-            current_user,
-            [player_one_bot, player_two_bot],
-        )
-
-        seed = (
-            command.seed
-            if command.seed is not None
+        resolved_seed = (
+            seed
+            if seed is not None
             else secrets.randbits(63)
         )
         match = Match.create(
-            seed=seed,
+            seed=resolved_seed,
             player_one=self._snapshot_for_bot(player_one_bot),
             player_two=self._snapshot_for_bot(player_two_bot),
         )
