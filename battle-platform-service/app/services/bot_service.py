@@ -4,6 +4,7 @@ from app.core.exceptions import (
 )
 from app.models import Bot, User
 from app.repositories.bot import BotRepository
+from app.repositories.shared_bot import SharedBotRepository
 from app.schemas.bot import BotCreateRequest, BotUpdateRequest
 from app.utils.locks import synchronized_write
 
@@ -11,9 +12,15 @@ from app.utils.locks import synchronized_write
 class BotService:
 
     _bot_repository: BotRepository
+    _shared_bot_repository: SharedBotRepository | None
 
-    def __init__(self, bot_repository: BotRepository) -> None:
+    def __init__(
+        self,
+        bot_repository: BotRepository,
+        shared_bot_repository: SharedBotRepository | None = None,
+    ) -> None:
         self._bot_repository = bot_repository
+        self._shared_bot_repository = shared_bot_repository
 
     @synchronized_write
     def create(self, current_user: User, command: BotCreateRequest) -> Bot:
@@ -77,6 +84,8 @@ class BotService:
     def delete_bot(self, current_user: User, bot_id: int) -> None:
         bot = self._get_bot_or_raise(bot_id)
         self._ensure_owner(bot, current_user)
+        if self._shared_bot_repository is not None:
+            self._shared_bot_repository.delete_by_bot_id(bot_id)
         self._bot_repository.delete(bot)
 
     def _get_bot_or_raise(self, bot_id: int) -> Bot:
