@@ -338,10 +338,10 @@ def test_list_matches_passes_filters_and_returns_total() -> None:
     )
 
     matches, total = fixture.service.list_matches(
+        current_user=alice,
         limit=10,
         offset=0,
         status=MatchStatus.QUEUED,
-        mine_user_id=1,
     )
 
     assert [match.id for match in matches] == [detail.id]
