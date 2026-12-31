@@ -52,9 +52,9 @@ func TestBuiltinEnvironments(t *testing.T) {
 	rustEnvironment := environments["rust"]
 	assertStringEquals(t, "abg-sandbox-rust:latest", rustEnvironment.ImageName)
 	assertStringEquals(t, "main.rs", rustEnvironment.EntryFileName)
-	assertStringSliceEquals(t, []string{"rustc", "--edition=2021", "-O", "-o", "main", "main.rs"}, rustEnvironment.BuildCommand)
+	assertStringSliceEquals(t, []string{"rustc", "--edition=2021", "-O", "-C", "codegen-units=1", "-o", "main", "main.rs"}, rustEnvironment.BuildCommand)
 	assertStringSliceEquals(t, []string{"./main"}, rustEnvironment.RunCommand)
-	assertIntegerEquals(t, 512, int(rustEnvironment.MemoryLimitMB))
+	assertIntegerEquals(t, 1024, int(rustEnvironment.MemoryLimitMB))
 	assertBooleanEquals(t, true, rustEnvironment.BuildTimeout > 0)
 	rustSDKSource, hasRustSDK := rustEnvironment.SDKFiles["abg.rs"]
 	assertBooleanEquals(t, true, hasRustSDK)
