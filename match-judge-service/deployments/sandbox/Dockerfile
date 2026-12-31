@@ -10,3 +10,6 @@ WORKDIR /workspace
 
 FROM gcc:14-bookworm AS cpp
 WORKDIR /workspace
+
+FROM rust:1-bookworm-slim AS rust
+WORKDIR /workspace
