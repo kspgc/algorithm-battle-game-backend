@@ -15,6 +15,7 @@ const (
 	nanoCPUsPerCore     = 1_000_000_000
 	defaultWorkingDir   = "/workspace"
 	defaultBuildTimeout = 10 * time.Second
+	rustBuildTimeout    = 20 * time.Second
 )
 
 type SandboxEnvironmentConfig struct {
@@ -77,6 +78,22 @@ var (
 		MaxProcessCount: 64,
 		NetworkDisabled: true,
 	}
+
+	RustEnvironment = SandboxEnvironmentConfig{
+		Name:            "rust",
+		ImageName:       "abg-sandbox-rust:latest",
+		WorkingDir:      defaultWorkingDir,
+		EntryFileName:   "main.rs",
+		SDKFiles:        sdk.RustFiles(),
+		BuildCommand:    []string{"rustc", "--edition=2021", "-O", "-o", "main", "main.rs"},
+		BuildTimeout:    rustBuildTimeout,
+		RunCommand:      []string{"./main"},
+		Cmd:             []string{"sleep", "infinity"},
+		MemoryLimitMB:   512,
+		CPUQuotaCores:   1.0,
+		MaxProcessCount: 64,
+		NetworkDisabled: true,
+	}
 )
 
 // BuiltinEnvironments 回傳裁判支援的語言環境設定。
@@ -85,6 +102,7 @@ func BuiltinEnvironments() map[string]SandboxEnvironmentConfig {
 		PythonEnvironment.Name:     PythonEnvironment,
 		JavaScriptEnvironment.Name: JavaScriptEnvironment,
 		CppEnvironment.Name:        CppEnvironment,
+		RustEnvironment.Name:       RustEnvironment,
 	}
 }
 
