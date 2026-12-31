@@ -11,6 +11,9 @@ var javascriptSource []byte
 //go:embed cpp/abg.hpp
 var cppSource []byte
 
+//go:embed rust/abg.rs
+var rustSource []byte
+
 // PythonFiles returns the SDK files injected into a Python sandbox workspace.
 func PythonFiles() map[string][]byte {
 	return map[string][]byte{
@@ -29,5 +32,12 @@ func JavaScriptFiles() map[string][]byte {
 func CppFiles() map[string][]byte {
 	return map[string][]byte{
 		"abg.hpp": cppSource,
+	}
+}
+
+// RustFiles returns the SDK files injected into a Rust sandbox workspace.
+func RustFiles() map[string][]byte {
+	return map[string][]byte{
+		"abg.rs": rustSource,
 	}
 }
