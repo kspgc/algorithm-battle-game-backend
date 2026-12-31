@@ -22,6 +22,7 @@ SUPPORTED_LANGUAGES = {
     Language.PYTHON,
     Language.JAVASCRIPT,
     Language.CPP,
+    Language.RUST,
 }
 
 
