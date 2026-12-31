@@ -8,8 +8,8 @@ import (
 func TestBuiltinEnvironments(t *testing.T) {
 	environments := BuiltinEnvironments()
 
-	assertIntegerEquals(t, 3, len(environments))
-	for _, language := range []string{"python", "javascript", "cpp"} {
+	assertIntegerEquals(t, 4, len(environments))
+	for _, language := range []string{"python", "javascript", "cpp", "rust"} {
 		environment, exists := environments[language]
 		assertBooleanEquals(t, true, exists)
 		assertStringEquals(t, language, environment.Name)
@@ -48,10 +48,23 @@ func TestBuiltinEnvironments(t *testing.T) {
 	assertBooleanEquals(t, true, hasCppSDK)
 	assertBooleanEquals(t, true, strings.Contains(string(cppSDKSource), "class Bot"))
 	assertIntegerEquals(t, 1, len(cppEnvironment.SDKFiles))
+
+	rustEnvironment := environments["rust"]
+	assertStringEquals(t, "abg-sandbox-rust:latest", rustEnvironment.ImageName)
+	assertStringEquals(t, "main.rs", rustEnvironment.EntryFileName)
+	assertStringSliceEquals(t, []string{"rustc", "--edition=2021", "-O", "-o", "main", "main.rs"}, rustEnvironment.BuildCommand)
+	assertStringSliceEquals(t, []string{"./main"}, rustEnvironment.RunCommand)
+	assertIntegerEquals(t, 512, int(rustEnvironment.MemoryLimitMB))
+	assertBooleanEquals(t, true, rustEnvironment.BuildTimeout > 0)
+	rustSDKSource, hasRustSDK := rustEnvironment.SDKFiles["abg.rs"]
+	assertBooleanEquals(t, true, hasRustSDK)
+	assertBooleanEquals(t, true, strings.Contains(string(rustSDKSource), "pub trait Bot"))
+	assertBooleanEquals(t, true, strings.Contains(string(rustSDKSource), "decode_weights_f32"))
+	assertIntegerEquals(t, 1, len(rustEnvironment.SDKFiles))
 }
 
 func TestIsSupportedLanguage(t *testing.T) {
-	for _, language := range []string{"python", "javascript", "cpp"} {
+	for _, language := range []string{"python", "javascript", "cpp", "rust"} {
 		assertBooleanEquals(t, true, IsSupportedLanguage(language))
 	}
 	for _, language := range []string{"typescript", "python ", "", "Python", "js"} {
