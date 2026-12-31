@@ -128,3 +128,100 @@ def test_create_db_and_tables_delegates_to_metadata_create_all(
     db_module.create_db_and_tables()
 
     assert created_with == [fake_engine, fake_engine]
+
+
+class FakeDialect:
+    name = "postgresql"
+
+
+class FakeConnection:
+    def __init__(self) -> None:
+        self.isolation_level: str | None = None
+        self.statements: list[str] = []
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc: BaseException | None,
+        _tb: TracebackType | None,
+    ) -> None:
+        pass
+
+    def execution_options(self, *, isolation_level: str) -> Self:
+        self.isolation_level = isolation_level
+        return self
+
+    def execute(self, statement: object) -> None:
+        self.statements.append(str(statement))
+
+
+class FakeEngine:
+    def __init__(self, connection: FakeConnection) -> None:
+        self.dialect = FakeDialect()
+        self.connection = connection
+
+    def connect(self) -> FakeConnection:
+        return self.connection
+
+
+class FakeInspector:
+    def __init__(self, enums: list[dict[str, object]]) -> None:
+        self.enums = enums
+
+    def get_enums(self, schema: str | None = None) -> list[dict[str, object]]:
+        _ = schema
+        return self.enums
+
+
+def install_fake_postgres_enum(
+    monkeypatch: pytest.MonkeyPatch, labels: list[str]
+) -> FakeConnection:
+    fake_connection = FakeConnection()
+    fake_engine = FakeEngine(fake_connection)
+    monkeypatch.setattr(db_module, "engine", fake_engine)
+    monkeypatch.setattr(
+        db_module,
+        "sqlalchemy_inspect",
+        lambda _connection: FakeInspector([
+            {"name": "language", "labels": labels}
+        ]),
+    )
+    return fake_connection
+
+
+def test_ensure_language_enum_values_adds_missing_rust_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_connection = install_fake_postgres_enum(
+        monkeypatch, ["PYTHON", "CPP", "JAVASCRIPT", "TYPESCRIPT"]
+    )
+
+    db_module.ensure_language_enum_values()
+
+    assert fake_connection.isolation_level == "AUTOCOMMIT"
+    assert fake_connection.statements == [
+        "ALTER TYPE \"language\" ADD VALUE IF NOT EXISTS 'RUST'"
+    ]
+
+
+def test_ensure_language_enum_values_skips_when_all_values_exist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_connection = install_fake_postgres_enum(
+        monkeypatch, ["PYTHON", "CPP", "JAVASCRIPT", "RUST", "TYPESCRIPT"]
+    )
+
+    db_module.ensure_language_enum_values()
+
+    assert fake_connection.statements == []
+
+
+def test_ensure_language_enum_values_ignores_non_postgres(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(db_module, "engine", object())
+
+    db_module.ensure_language_enum_values()
