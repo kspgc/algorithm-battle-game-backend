@@ -6,8 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
 	"match-judge-service/sdk"
+
+	"github.com/docker/docker/api/types/container"
 )
 
 const (
@@ -85,11 +86,11 @@ var (
 		WorkingDir:      defaultWorkingDir,
 		EntryFileName:   "main.rs",
 		SDKFiles:        sdk.RustFiles(),
-		BuildCommand:    []string{"rustc", "--edition=2021", "-O", "-o", "main", "main.rs"},
+		BuildCommand:    []string{"rustc", "--edition=2021", "-O", "-C", "codegen-units=1", "-o", "main", "main.rs"},
 		BuildTimeout:    rustBuildTimeout,
 		RunCommand:      []string{"./main"},
 		Cmd:             []string{"sleep", "infinity"},
-		MemoryLimitMB:   512,
+		MemoryLimitMB:   1024,
 		CPUQuotaCores:   1.0,
 		MaxProcessCount: 64,
 		NetworkDisabled: true,
