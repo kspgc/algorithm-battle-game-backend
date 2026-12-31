@@ -15,6 +15,7 @@ class Language(StrEnum):
     PYTHON = "python"
     CPP = "cpp"
     JAVASCRIPT = "javascript"
+    RUST = "rust"
     TYPESCRIPT = "typescript"
 
 
